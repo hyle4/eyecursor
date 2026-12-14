@@ -402,9 +402,12 @@ class CalibrationStatisticsTests(unittest.TestCase):
         closer_right = [0.0] * 4 + [-0.05, 0.0, 0.9, 0.9] + [0.3, 0.3]
         session.collect(closer_right, None, now + 0.05)
         self.assertIn('right and back', session.hint)
-        for _ in range(10):
-            now += 0.05
-            session.collect(still, None, now + 0.1)
+        back = now + 0.1
+        session.collect(still, None, back)
+        session.collect(still, None, back + 0.5)  # eyes still returning from the hint text
+        self.assertEqual((session.index, session.count), progress)
+        for step in range(1, 10):
+            session.collect(still, None, back + 0.6 + step * 0.05)
         self.assertGreater((session.index, session.count), progress)
         self.assertIsNone(session.hint)
         self.assertEqual(session.progress().message, 'Look comfortably toward the marker')

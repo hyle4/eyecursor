@@ -315,7 +315,8 @@ class CalibrationSession:
             self._heads.append((float(features[4]), float(features[5])))
         if not self._inside_head_box(features):
             self.out_of_box += 1
-            self._settle(now, BLINK_SETTLE_SECONDS)
+            # The hint draws the eyes to the text; give them time to return to the marker.
+            self._settle(now)
             return None
         raw = prediction
         if self.index >= TRAINING and prediction is not None and self.smoother is not None:
