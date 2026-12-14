@@ -2,24 +2,37 @@
 """System-Python Wayland overlay and AT-SPI action boundary."""
 
 import argparse
+import contextlib
 import json
-import os
 import queue
 import signal
 import socket
+import sys
 import threading
 import time
 from ctypes import CDLL
 from dataclasses import asdict
+from typing import Any, TypeGuard
 
 from eyecursor.actuator import NativeActuator
-from eyecursor.bridge import DEFAULT_SOCKET, MAX_PACKET, packet
+from eyecursor.bridge import DEFAULT_SOCKET, MAX_PACKET, PROTOCOL, packet
 from eyecursor.hyprland import Hyprland
 from eyecursor.targets import AccessibleTargets
 
 
-def doctor():
-    result = {'system_python': os.sys.version.split()[0]}
+def warn(text: str) -> None:
+    """Report a recoverable problem on stderr (the application shows the helper's stderr)."""
+    print(f'eyecursor-helper: {text}', file=sys.stderr, flush=True)
+
+
+def number(value: object) -> TypeGuard[float]:
+    """True for a real (non-bool) number."""
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def doctor() -> int:
+    """Print a diagnostic report; exit status 0 only when the compositor answers."""
+    result: dict[str, str] = {'system_python': sys.version.split()[0]}
     try:
         # Load before GTK/libwayland so Layer Shell can intercept surface creation.
         # See upstream examples/simple-example.py; GI import order alone is insufficient.
@@ -46,7 +59,8 @@ def doctor():
     return 0 if result.get('compositor') == 'available' else 1
 
 
-def main():
+def main() -> int:
+    """Run the overlay helper until the controller disconnects."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--socket', default=str(DEFAULT_SOCKET))
     parser.add_argument('--doctor', action='store_true')
@@ -77,20 +91,20 @@ def main():
     client.settimeout(0.2)
     client.connect(args.socket)
     client.sendall(packet({'kind': 'hello', 'role': 'desktop'}))
-    inbox = queue.Queue(maxsize=64)
+    inbox: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=64)
     done = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: done.set())
     signal.signal(signal.SIGINT, lambda *_: done.set())
     send_lock = threading.Lock()
 
-    def send(message):
+    def send(message: dict[str, Any]) -> None:
         try:
             with send_lock:
                 client.sendall(packet(message))
         except (OSError, ValueError):
             done.set()
 
-    def receive():
+    def receive() -> None:
         buffer = bytearray()
         while not done.is_set():
             try:
@@ -103,8 +117,15 @@ def main():
                 while b'\n' in buffer:
                     raw, _, remaining = buffer.partition(b'\n')
                     buffer[:] = remaining
-                    value = json.loads(raw)
-                    if value.get('version') != 1:
+                    try:
+                        value = json.loads(raw)
+                    except (ValueError, RecursionError):
+                        warn('ignored a malformed packet')
+                        continue
+                    if not isinstance(value, dict):
+                        warn('ignored a packet that is not an object')
+                        continue
+                    if value.get('version') != PROTOCOL:
                         raise ValueError('Protocol mismatch')
                     inbox.put_nowait(value)
             except TimeoutError:
@@ -118,7 +139,7 @@ def main():
     application = Gtk.Application(
         application_id='org.eyecursor.Sonar', flags=Gio.ApplicationFlags.NON_UNIQUE
     )
-    state = {
+    state: dict[str, Any] = {
         'view': {},
         'window': {},
         'last_packet': time.monotonic(),
@@ -135,13 +156,13 @@ def main():
         'reduced_motion': True,
         'shown_at': 0,
     }
-    scan_requests = queue.Queue(maxsize=1)
-    scan_results = queue.Queue(maxsize=1)
+    scan_requests: queue.Queue[tuple[dict[str, Any], Any]] = queue.Queue(maxsize=1)
+    scan_results: queue.Queue[tuple[Any, ...]] = queue.Queue(maxsize=1)
 
-    action_requests = queue.Queue(maxsize=8)
+    action_requests: queue.Queue[tuple[dict[str, Any], Any]] = queue.Queue(maxsize=8)
     actuator = NativeActuator(provider, compositor)
 
-    def discover():
+    def discover() -> None:
         while not done.is_set():
             while not action_requests.empty():
                 message, expected_cursor = action_requests.get_nowait()
@@ -164,13 +185,14 @@ def main():
                             lambda: state['cancel_at'],
                             expected_cursor,
                         )
-                except (OSError, ValueError, KeyError, TypeError):
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
                     success = False
+                stamp = message.get('timestamp')
                 send(
                     {
-                        'kind': 'scroll_result' if message['kind'] == 'scroll' else 'result',
+                        'kind': 'scroll_result' if message.get('kind') == 'scroll' else 'result',
                         'success': success,
-                        'latency_ms': (time.monotonic() - message['timestamp']) * 1000,
+                        'latency_ms': (time.monotonic() - stamp) * 1000 if number(stamp) else 0,
                     }
                 )
             try:
@@ -182,17 +204,15 @@ def main():
             try:
                 scan_results.put_nowait(result)
             except queue.Full:
-                try:
+                with contextlib.suppress(queue.Empty):
                     scan_results.get_nowait()
-                except queue.Empty:
-                    pass
                 scan_results.put_nowait(result)
 
     # AT-SPI calls are isolated from drawing; no blocking tree walk on the GTK thread.
     scanner = threading.Thread(target=discover, name='eyecursor-accessibility', daemon=True)
     scanner.start()
 
-    def activate(app):
+    def activate(app: Any) -> None:
         window = Gtk.Window(application=app)
         Layer.init_for_window(window)
         Layer.set_namespace(window, 'eyecursor-sonar')
@@ -209,7 +229,7 @@ def main():
             Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )
 
-        def empty_input(*_):
+        def empty_input(*_: Any) -> None:
             surface = window.get_surface()
             if surface:
                 surface.set_input_region(cairo.Region())
@@ -221,20 +241,18 @@ def main():
             )
         )
 
-        def hide_and_reset(cancel=True, force=False):
+        def hide_and_reset(cancel: bool = True, force: bool = False) -> None:
             if cancel:
                 state['cancel_at'] = time.monotonic()
             state['view'] = {}
             area.queue_draw()
             window.set_visible(False)
             if state['held'] or force:
-                try:
+                with contextlib.suppress(OSError):
                     compositor.reset_submap()
-                except OSError:
-                    pass
                 state['held'] = False
 
-        def tick():
+        def tick() -> bool:
             now = time.monotonic()
             if done.is_set():
                 hide_and_reset()
@@ -289,10 +307,8 @@ def main():
                     if current.get('pid') != args.owner_pid and current.get(
                         'monitor'
                     ) == selected.get('id'):
-                        try:
+                        with contextlib.suppress(queue.Full):
                             scan_requests.put_nowait((current.copy(), state['gaze']))
-                        except queue.Full:
-                            pass
                     else:
                         send(
                             {
@@ -309,13 +325,18 @@ def main():
                     state['last_packet'] = now
                     kind = message.get('kind')
                     if kind == 'preview':
-                        if message['view'].get('active') and not state['view'].get('active'):
+                        view = message.get('view')
+                        if not isinstance(view, dict):
+                            warn('ignored a preview without a view object')
+                            continue
+                        if view.get('active') and not state['view'].get('active'):
                             state['shown_at'] = now
-                        state['view'] = message['view']
-                        description = state['view'].get('message', '')
-                        if state['view'].get('selected'):
-                            description += ': ' + state['view']['selected']['label']
-                        if state['view'].get('preview_only'):
+                        state['view'] = view
+                        description = str(view.get('message', ''))
+                        chosen = view.get('selected')
+                        if isinstance(chosen, dict):
+                            description += ': ' + str(chosen.get('label', ''))
+                        if view.get('preview_only'):
                             description = 'Preview only · ' + description
                         accessible_text = GObject.Value()
                         accessible_text.init(GObject.TYPE_STRING)
@@ -323,7 +344,13 @@ def main():
                         area.update_property([Gtk.AccessibleProperty.LABEL], [accessible_text])
                         state['held'] = bool(message.get('held'))
                         state['enabled'] = bool(message.get('enabled'))
-                        state['gaze'] = message.get('gaze')
+                        gaze = message.get('gaze')
+                        valid_gaze = (
+                            isinstance(gaze, list | tuple)
+                            and len(gaze) == 2
+                            and all(number(v) for v in gaze)
+                        )
+                        state['gaze'] = gaze if valid_gaze else None
                         state['high_contrast'] = bool(message.get('high_contrast'))
                         state['reduced_motion'] = bool(message.get('reduced_motion', True))
                         window.set_visible(
@@ -345,14 +372,17 @@ def main():
                         except queue.Full:
                             send({'kind': 'result', 'success': False, 'latency_ms': 0})
                     elif kind == 'scroll' and state['enabled'] and state['held']:
-                        try:
+                        with contextlib.suppress(queue.Full):
                             action_requests.put_nowait((message, state['cursor']))
-                        except queue.Full:
-                            pass
-                    elif kind == 'baseline_move' and state['enabled'] and state['held']:
-                        if 0 <= now - message['timestamp'] <= 0.15:
-                            compositor.move(message['x'], message['y'])
-                            state['cursor'] = compositor.query('cursorpos')
+                    elif (
+                        kind == 'baseline_move'
+                        and state['enabled']
+                        and state['held']
+                        and all(number(message.get(key)) for key in ('timestamp', 'x', 'y'))
+                        and 0 <= now - message['timestamp'] <= 0.15
+                    ):
+                        compositor.move(message['x'], message['y'])
+                        state['cursor'] = compositor.query('cursorpos')
                 if state['view'].get('active'):
                     opacity = (
                         1 if state['reduced_motion'] else min(1, (now - state['shown_at']) / 0.12)
@@ -363,7 +393,7 @@ def main():
                 if state['held'] and now - state['last_packet'] > 0.5:
                     hide_and_reset()
                     send({'kind': 'command', 'name': 'cancel', 'reason': 'Controller unavailable'})
-            except (OSError, ValueError, KeyError, TypeError) as exc:
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 hide_and_reset()
                 send(
                     {'kind': 'unavailable', 'reason': f'Desktop unavailable: {type(exc).__name__}'}
@@ -381,10 +411,8 @@ def main():
         client.close()
         reader.join(timeout=1)
         scanner.join(timeout=1)
-        try:
+        with contextlib.suppress(OSError):
             compositor.reset_submap()
-        except OSError:
-            pass
     return 0
 
 

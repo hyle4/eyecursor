@@ -1,30 +1,38 @@
 """Bounded aggregate measurements; gaze coordinates and target names are not recorded."""
 
 import json
+import math
+import os
+import tempfile
 import time
 from collections import Counter, deque
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 
 class Metrics:
-    def __init__(self, mode='sonar'):
+    """Counters and bounded timing windows for one session."""
+
+    def __init__(self, mode: str = 'sonar') -> None:
         self.mode = mode
         self.started = time.monotonic()
-        self.counts = Counter()
-        self.frame_ages = deque(maxlen=512)
-        self.dispatch_latencies = deque(maxlen=512)
-        self.acquisition_latencies = deque(maxlen=512)
+        self.counts: Counter[str] = Counter()
+        self.frame_ages: deque[float] = deque(maxlen=512)
+        self.dispatch_latencies: deque[float] = deque(maxlen=512)
+        self.acquisition_latencies: deque[float] = deque(maxlen=512)
 
     @staticmethod
-    def percentile(values, proportion=0.95):
+    def percentile(values: Iterable[float], proportion: float = 0.95) -> float | None:
+        """Nearest-rank percentile (index ceil(p * n) - 1); None when there are no values."""
         ordered = sorted(values)
-        return (
-            round(ordered[min(len(ordered) - 1, int((len(ordered) - 1) * proportion))], 2)
-            if ordered
-            else None
-        )
+        if not ordered:
+            return None
+        rank = math.ceil(proportion * len(ordered))
+        return round(ordered[min(len(ordered) - 1, max(0, rank - 1))], 2)
 
-    def report(self):
+    def report(self) -> dict[str, Any]:
+        """The aggregate report, ready for JSON."""
         return {
             'version': 1,
             'mode': self.mode,
@@ -43,7 +51,17 @@ class Metrics:
             'measured_comfort_improvement': False,
         }
 
-    def save(self, path):
+    def save(self, path: str | os.PathLike[str]) -> None:
+        """Write the report atomically (temporary file, fsync, rename); raises OSError."""
         destination = Path(path)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(json.dumps(self.report(), indent=2) + '\n')
+        descriptor, name = tempfile.mkstemp(dir=destination.parent, prefix='.metrics-')
+        try:
+            with os.fdopen(descriptor, 'w') as stream:
+                stream.write(json.dumps(self.report(), indent=2) + '\n')
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(name, destination)
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)

@@ -4,17 +4,21 @@ import json
 import os
 import socket
 from pathlib import Path
+from typing import Any
 
 
 class Hyprland:
-    def __init__(self):
+    """Client for the compositor's request socket."""
+
+    def __init__(self) -> None:
         signature = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE', '')
         root = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
         self.path = root / 'hypr' / signature / '.socket.sock'
         if not signature:
             raise RuntimeError('No Hyprland session found')
 
-    def request(self, request):
+    def request(self, request: str) -> str:
+        """Send one raw request; returns the reply text."""
         with socket.socket(socket.AF_UNIX) as client:
             client.settimeout(0.15)
             client.connect(str(self.path))
@@ -30,17 +34,20 @@ class Hyprland:
                 chunks.append(block)
             return b''.join(chunks).decode()
 
-    def query(self, name):
+    def query(self, name: str) -> Any:
+        """Run a JSON query such as ``activewindow``."""
         return json.loads(self.request(f'j/{name}'))
 
-    def reset_submap(self):
+    def reset_submap(self) -> None:
+        """Leave the preview submap if (and only if) it is active."""
         # Only release our own input scope, preserving unrelated user submaps.
         self.request(
             'eval if hl.get_current_submap() == "eyecursor-preview" then '
             'hl.dispatch(hl.dsp.submap("reset")) end'
         )
 
-    def scroll_page(self, direction, window):
+    def scroll_page(self, direction: int, window: dict[str, Any]) -> bool:
+        """Send Page Up/Down to a Chromium or Firefox window."""
         if (
             'chromium' not in window.get('class', '').lower()
             and 'firefox' not in window.get('class', '').lower()
@@ -53,5 +60,6 @@ class Hyprland:
             == 'ok'
         )
 
-    def move(self, x, y):
+    def move(self, x: float, y: float) -> bool:
+        """Move the pointer to logical desktop coordinates."""
         return self.request(f'dispatch movecursor {int(x)} {int(y)}').strip() == 'ok'

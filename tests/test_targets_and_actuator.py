@@ -1,6 +1,7 @@
 import unittest
 from dataclasses import asdict
 from types import SimpleNamespace
+from typing import Any
 
 from eyecursor.actuator import NativeActuator
 from eyecursor.sonar import Rect
@@ -108,8 +109,19 @@ class Compositor:
         return self.window if name == 'activewindow' else self.cursor
 
 
+class Vanishing(Node):
+    """An accessible that disappears mid-walk (a D-Bus call fails)."""
+
+    def __init__(self, error: Exception | None = None, **kwargs: Any) -> None:
+        super().__init__('Gone', **kwargs)
+        self.error = error or TimeoutError('gone')
+
+    def get_state_set(self):
+        raise self.error
+
+
 class TargetFixture:
-    def setUp(self):
+    def setUp(self) -> None:
         self.window = {
             'address': 'browser',
             'pid': 42,
@@ -126,17 +138,30 @@ class TargetFixture:
 
 
 class TargetTests(TargetFixture, unittest.TestCase):
-    def test_window_coordinates_are_not_scaled_twice(self):
+    def test_vanishing_node_is_skipped_and_counted_without_hiding_others(self) -> None:
+        self.frame.children = [Vanishing(), self.link]
+        targets, available = self.provider.discover(self.window)
+        self.assertTrue(available)
+        self.assertEqual([t.identity for t in targets], [self.provider._identity(self.link)])
+        self.assertEqual(self.provider.skipped_nodes, 1)
+
+    def test_unexpected_error_fails_closed_instead_of_being_swallowed(self) -> None:
+        self.frame.children = [Vanishing(KeyError('bug')), self.link]
+        targets, available = self.provider.discover(self.window)
+        self.assertEqual((targets, available), ([], False))
+        self.assertIn('KeyError', self.provider.last_error)
+
+    def test_window_coordinates_are_not_scaled_twice(self) -> None:
         bounds = transform_bounds(Rect(100, 100, 50, 30), dict(self.window, scale=1.25))
         self.assertEqual(bounds, Rect(1380, 120, 50, 30))
 
-    def test_offscreen_rectangles_rejected_and_partial_rectangles_clipped(self):
+    def test_offscreen_rectangles_rejected_and_partial_rectangles_clipped(self) -> None:
         self.assertIsNone(transform_bounds(Rect(-100, 100, 20, 20), self.window))
         self.assertEqual(
             transform_bounds(Rect(-10, 100, 50, 20), self.window), Rect(1280, 120, 40, 20)
         )
 
-    def test_discovery_excludes_hidden_and_readonly_text(self):
+    def test_discovery_excludes_hidden_and_readonly_text(self) -> None:
         hidden = Node(visible=False)
         plain_text = Node('Reading text', 'text', False)
         self.frame.children = [self.link, hidden, plain_text]
@@ -145,26 +170,26 @@ class TargetTests(TargetFixture, unittest.TestCase):
         self.assertEqual(len(targets), 1)
         self.assertEqual(targets[0].label, 'Link')
 
-    def test_unrecognized_frame_fails_closed(self):
+    def test_unrecognized_frame_fails_closed(self) -> None:
         targets, available = self.provider.discover(dict(self.window, pid=100))
         self.assertFalse(available)
         self.assertEqual(targets, [])
 
-    def test_changed_bounds_cannot_activate_old_target(self):
+    def test_changed_bounds_cannot_activate_old_target(self) -> None:
         targets, _ = self.provider.discover(self.window)
         self.link.bounds = Rect(101, 100, 50, 30)
         self.assertFalse(self.provider.activate(targets[0], self.window))
         self.assertEqual(self.link.calls, 0)
 
-    def test_plain_text_does_not_become_clickable_by_contrast(self):
+    def test_plain_text_does_not_become_clickable_by_contrast(self) -> None:
         self.assertIsNone(self.provider.candidate(Node('Text', 'text', False), self.window))
 
 
 class ActuatorTests(TargetFixture, unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         targets, _ = self.provider.discover(self.window)
-        self.now = 10
+        self.now = 10.0
         self.message = {'session': 1, 'timestamp': 10, 'target': asdict(targets[0])}
         self.compositor = Compositor(self.window)
         self.actuator = NativeActuator(self.provider, self.compositor, lambda: self.now)
@@ -172,45 +197,45 @@ class ActuatorTests(TargetFixture, unittest.TestCase):
     def execute(self, enabled=True, cancelled=0, cursor=None):
         return self.actuator.execute(self.message, lambda: enabled, lambda: cancelled, cursor)
 
-    def test_valid_action_is_one_attempt(self):
+    def test_valid_action_is_one_attempt(self) -> None:
         self.assertTrue(self.execute())
         self.assertFalse(self.execute())
         self.assertEqual(self.link.calls, 1)
 
-    def test_disabled_action_consumes_gesture(self):
+    def test_disabled_action_consumes_gesture(self) -> None:
         self.assertFalse(self.execute(False))
         self.assertFalse(self.execute(True))
         self.assertEqual(self.link.calls, 0)
 
-    def test_expired_action_rejected(self):
+    def test_expired_action_rejected(self) -> None:
         self.now = 10.151
         self.assertFalse(self.execute())
 
-    def test_cancel_wins_over_queued_action(self):
+    def test_cancel_wins_over_queued_action(self) -> None:
         self.assertFalse(self.execute(cancelled=10.01))
 
-    def test_pointer_handoff_wins_over_queued_action(self):
+    def test_pointer_handoff_wins_over_queued_action(self) -> None:
         self.assertFalse(self.execute(cursor={'x': 31, 'y': 40}))
 
-    def test_context_rechecked_immediately_before_dispatch(self):
+    def test_context_rechecked_immediately_before_dispatch(self) -> None:
         self.link.on_extents = lambda: setattr(
             self.compositor, 'window', dict(self.window, address='other')
         )
         self.assertFalse(self.execute())
         self.assertEqual(self.link.calls, 0)
 
-    def test_timeout_cannot_retry_or_fall_back(self):
+    def test_timeout_cannot_retry_or_fall_back(self) -> None:
         self.link.fail_action = True
         self.assertFalse(self.execute())
         self.assertFalse(self.execute())
         self.assertEqual(self.link.calls, 1)
 
-    def test_target_change_while_queued_rejected(self):
+    def test_target_change_while_queued_rejected(self) -> None:
         self.link.bounds = Rect(101, 100, 50, 30)
         self.assertFalse(self.execute())
         self.assertEqual(self.link.calls, 0)
 
-    def test_covered_target_is_not_activated(self):
+    def test_covered_target_is_not_activated(self) -> None:
         dialog = Node('Dialog', 'dialog', False, Rect(80, 80, 200, 200))
         dialog.parent = self.frame
         self.frame.children = [dialog, self.link]

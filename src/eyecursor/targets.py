@@ -2,11 +2,16 @@
 
 import hashlib
 import json
+import logging
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import asdict
+from typing import Any
 
 from eyecursor.sonar import Rect, TargetCandidate
+
+log = logging.getLogger(__name__)
 
 ACTION_NAMES = {'click', 'press', 'activate', 'jump', 'select', 'open'}
 FIELD_ROLES = {'entry', 'password text', 'text entry'}
@@ -28,7 +33,8 @@ ACTION_ROLES = {
 }
 
 
-def transform_bounds(bounds, window):
+def transform_bounds(bounds: Rect, window: dict[str, Any]) -> Rect | None:
+    """Window-relative bounds to desktop coordinates, clipped to the window; None if invisible."""
     # AT-SPI WINDOW coordinates and Hyprland client coordinates are logical units.
     # Do not multiply them by output scale; only raster rendering uses device pixels.
     rect = Rect(window['at'][0] + bounds.x, window['at'][1] + bounds.y, bounds.width, bounds.height)
@@ -40,23 +46,39 @@ def transform_bounds(bounds, window):
     return clipped if clipped.usable() else None
 
 
+# A node that disappears or stops answering mid-walk raises one of these (GLib.Error is added
+# when PyGObject is in use); anything else is a bug and must not be swallowed per node.
+NODE_ERRORS: tuple[type[Exception], ...] = (
+    OSError,
+    RuntimeError,
+    AttributeError,
+    TypeError,
+    ValueError,
+)
+
+
 class AccessibleTargets:
-    def __init__(self, atspi=None):
+    """Discovers and activates AT-SPI controls of the active window."""
+
+    def __init__(self, atspi: Any = None) -> None:
+        self.node_errors = NODE_ERRORS
         if atspi is None:
             import gi
 
             gi.require_version('Atspi', '2.0')
-            from gi.repository import Atspi
+            from gi.repository import Atspi, GLib
 
             atspi = Atspi
+            self.node_errors = (GLib.Error, *NODE_ERRORS)
         self.api = atspi
+        self.skipped_nodes = 0
         self.api.set_timeout(50, 150)
-        self.objects = {}
-        self.window = None
+        self.objects: dict[str, Any] = {}
+        self.window: dict[str, Any] | None = None
         self.last_error = ''
         self.focused_editable = True
 
-    def _visible(self, node):
+    def _visible(self, node: Any) -> bool:
         state = node.get_state_set()
         return (
             state.contains(self.api.StateType.SHOWING)
@@ -67,11 +89,12 @@ class AccessibleTargets:
             )
         )
 
-    def _identity(self, node):
+    def _identity(self, node: Any) -> str:
         # D-Bus object references are stable across tree refreshes; fallback is session-local.
         return f'{node.get_process_id()}:{getattr(node, "path", str(hash(node)))}'
 
-    def candidate(self, node, window):
+    def candidate(self, node: Any, window: dict[str, Any]) -> TargetCandidate | None:
+        """The actionable target for ``node``, or None."""
         if not self._visible(node):
             return None
         role = node.get_role_name().lower()
@@ -109,7 +132,7 @@ class AccessibleTargets:
         ).hexdigest()[:16]
         return TargetCandidate(identity, window['address'], revision, rect, label[:100], role, name)
 
-    def _frame(self, window, deadline):
+    def _frame(self, window: dict[str, Any], deadline: float) -> Any:
         desktop = self.api.get_desktop(0)
         matches = []
         for index in range(desktop.get_child_count()):
@@ -131,7 +154,10 @@ class AccessibleTargets:
                     matches.append(frame)
         return matches[0] if len(matches) == 1 else None
 
-    def discover(self, window, gaze=None):
+    def discover(
+        self, window: dict[str, Any], gaze: Any = None
+    ) -> tuple[list[TargetCandidate], bool]:
+        """Walk the window's accessibility tree; returns (targets, available)."""
         self.window = window
         self.objects = {}
         self.last_error = ''
@@ -159,7 +185,8 @@ class AccessibleTargets:
                             break
                         pending.appendleft(hit)
                         hit = hit.get_parent()
-            seen, candidates = set(), []
+            seen: set[str] = set()
+            candidates: list[TargetCandidate] = []
             while pending and len(seen) < 500 and time.monotonic() < deadline:
                 node = pending.popleft()
                 if node is None:
@@ -182,14 +209,22 @@ class AccessibleTargets:
                         if time.monotonic() >= deadline:
                             break
                         pending.append(node.get_child_at_index(index))
-                except Exception:
-                    continue  # A disappearing accessible invalidates only that node.
+                except self.node_errors as exc:
+                    # A disappearing or unresponsive accessible invalidates only that node.
+                    self.skipped_nodes += 1
+                    log.debug('Skipped accessible node: %s', type(exc).__name__)
             return candidates[:256], True
         except Exception as exc:
             self.last_error = f'Accessibility unavailable: {type(exc).__name__}'
             return [], False
 
-    def activate(self, target, current_window, permitted=lambda: True):
+    def activate(
+        self,
+        target: TargetCandidate,
+        current_window: dict[str, Any],
+        permitted: Callable[[], bool] = lambda: True,
+    ) -> bool:
+        """Perform the target's action once, if everything still matches."""
         if not self.window or current_window.get('address') != target.window:
             return False
         node = self.objects.get(target.identity)
@@ -205,7 +240,7 @@ class AccessibleTargets:
         except Exception:
             return False  # Never fall back to another action after an uncertain attempt.
 
-    def _hit_target(self, target, window):
+    def _hit_target(self, target: TargetCandidate, window: dict[str, Any]) -> bool:
         """Reject a covered control by checking the browser's current accessible hit test."""
         deadline = time.monotonic() + 0.05
         current = self._frame(window, deadline)
@@ -239,7 +274,8 @@ class AccessibleTargets:
             current = current.get_parent()
         return False
 
-    def editable_focused(self):
+    def editable_focused(self) -> bool:
+        """True when a text field has focus, or when that cannot be ruled out."""
         if self.focused_editable:
             return True
         for node in self.objects.values():

@@ -1,34 +1,364 @@
 import json
+import os
+import socket
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from typing import Any
 
-from eyecursor.bridge import Bridge, MemoryBridge, packet
+from eyecursor.bridge import (
+    COMMANDS,
+    MAX_PACKET,
+    Bridge,
+    CommandRejected,
+    MemoryBridge,
+    command,
+    packet,
+)
+
+
+def read_line(client: socket.socket, timeout: float = 2.0) -> dict[str, Any]:
+    client.settimeout(timeout)
+    data = b''
+    while b'\n' not in data:
+        block = client.recv(4096)
+        if not block:
+            raise EOFError('connection closed')
+        data += block
+    return json.loads(data.partition(b'\n')[0])
+
+
+def closed_by_peer(client: socket.socket, timeout: float = 3.0) -> bool:
+    client.settimeout(timeout)
+    try:
+        while client.recv(4096):
+            pass
+    except TimeoutError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def wait_for(condition: Any, timeout: float = 3.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return bool(condition())
 
 
 class TransportTests(unittest.TestCase):
-    def test_private_directory_required_without_modifying_shared_parent(self):
+    def test_private_directory_required_without_modifying_shared_parent(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             path.chmod(0o755)
-            with self.assertRaises(ValueError):
+            with self.assertRaises(PermissionError):
                 Bridge(path / 'control.sock').start()
             self.assertEqual(path.stat().st_mode & 0o777, 0o755)
 
-    def test_packets_are_versioned_and_bounded(self):
+    def test_packets_are_versioned_and_bounded(self) -> None:
         self.assertEqual(json.loads(packet({'kind': 'command'}))['version'], 1)
         with self.assertRaises(ValueError):
             packet({'data': 'x' * 300000})
         with self.assertRaises(ValueError):
             packet({'data': float('nan')})
 
-    def test_slow_consumer_disables_transport(self):
+    def test_slow_consumer_disables_transport(self) -> None:
         bridge = MemoryBridge()
         bridge.connected = True
         for _ in range(64):
             self.assertTrue(bridge.send({'kind': 'preview'}))
         self.assertFalse(bridge.send({'kind': 'execute'}))
         self.assertFalse(bridge.connected)
+
+    def test_overlong_socket_path_is_a_clear_error(self) -> None:
+        path = Path(tempfile.gettempdir()) / ('d' * 120) / 'control.sock'
+        with self.assertRaisesRegex(ValueError, 'Socket path is .* bytes'):
+            Bridge(path).start()
+        with self.assertRaisesRegex(ValueError, 'Socket path is .* bytes'):
+            command('begin', path)
+
+
+class OutgoingQueueTests(unittest.TestCase):
+    """The send queue drops stale snapshots instead of killing the bridge."""
+
+    def setUp(self) -> None:
+        self.bridge = Bridge('/nonexistent/control.sock')
+        self.bridge.connected = True
+
+    def kinds(self) -> list[str]:
+        return [kind for kind, _ in self.bridge.outgoing]
+
+    def test_new_snapshot_replaces_oldest_snapshot(self) -> None:
+        self.assertTrue(self.bridge.send({'kind': 'reset'}))
+        for number in range(63):
+            self.assertTrue(self.bridge.send({'kind': 'preview', 'n': number}))
+        self.assertTrue(self.bridge.send({'kind': 'preview', 'n': 63}))
+        self.assertEqual(len(self.bridge.outgoing), 64)
+        self.assertEqual(self.kinds()[0], 'reset')
+        self.assertNotIn(b'"n": 0,', b''.join(data for _, data in self.bridge.outgoing))
+        self.assertTrue(self.bridge.connected)
+        self.assertFalse(self.bridge.stop_event.is_set())
+
+    def test_full_queue_of_commands_drops_new_message_not_the_bridge(self) -> None:
+        for _ in range(64):
+            self.assertTrue(self.bridge.send({'kind': 'execute'}))
+        self.assertFalse(self.bridge.send({'kind': 'execute'}))
+        self.assertFalse(self.bridge.send({'kind': 'preview'}))
+        self.assertTrue(self.bridge.connected)
+        self.assertFalse(self.bridge.stop_event.is_set())
+        self.assertEqual(len(self.bridge.outgoing), 64)
+
+    def test_nothing_is_queued_while_disconnected(self) -> None:
+        self.bridge.connected = False
+        self.assertFalse(self.bridge.send({'kind': 'execute'}))
+        self.assertFalse(self.bridge.outgoing)
+
+
+class ServerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name) / 'control.sock'
+        self.bridge = Bridge(self.path, idle_timeout=0.3)
+        self.bridge.start()
+        self.addCleanup(self.bridge.close)
+        self.sockets: list[socket.socket] = []
+        self.addCleanup(self.close_sockets)
+
+    def close_sockets(self) -> None:
+        for client in self.sockets:
+            client.close()
+
+    def connect(self) -> socket.socket:
+        client = socket.socket(socket.AF_UNIX)
+        client.settimeout(2)
+        client.connect(str(self.path))
+        self.sockets.append(client)
+        return client
+
+    def helper(self) -> socket.socket:
+        client = self.connect()
+        client.sendall(packet({'kind': 'hello', 'role': 'desktop'}))
+        self.assertTrue(wait_for(lambda: self.bridge.connected))
+        return client
+
+    def assert_serving(self, name: str = 'begin') -> None:
+        self.assertIsNotNone(self.bridge.thread)
+        assert self.bridge.thread is not None
+        self.assertTrue(self.bridge.thread.is_alive())
+        self.assertTrue(self.path.exists())
+        self.assertTrue(command(name, self.path)['ok'])
+
+    def drain(self) -> list[dict[str, Any]]:
+        messages = []
+        while not self.bridge.incoming.empty():
+            messages.append(self.bridge.incoming.get_nowait())
+        return messages
+
+    def test_command_is_acknowledged_and_delivered(self) -> None:
+        ack = command('begin', self.path)
+        self.assertEqual((ack['ok'], ack['version']), (True, 1))
+        self.assertEqual(self.bridge.incoming.get(timeout=1)['name'], 'begin')
+
+    def test_every_allowed_command_is_accepted(self) -> None:
+        for name in COMMANDS:
+            self.assertTrue(command(name, self.path)['ok'], name)
+        self.assertEqual([m['name'] for m in self.drain()], list(COMMANDS))
+
+    def test_unknown_command_is_nacked_and_not_delivered(self) -> None:
+        for bad in ('rm', 'BEGIN', '', 'begin ', None, 7, ['begin'], {'x': 1}):
+            with self.subTest(name=bad):
+                client = self.connect()
+                client.sendall(packet({'kind': 'command', 'name': bad}))
+                reply = read_line(client)
+                self.assertFalse(reply['ok'])
+                self.assertEqual(reply['kind'], 'ack')
+                self.assertIn('Unknown command', reply['reason'])
+                client.close()
+        with self.assertRaises(CommandRejected):
+            command('exec', self.path)
+        self.assertEqual(self.drain(), [])
+        self.assert_serving()
+
+    def test_malformed_client_gets_nack_and_server_survives(self) -> None:
+        for payload in (
+            b'not json\n',
+            b'[1, 2]\n',
+            b'{"kind": "command", "name": "begin", "version": 99}\n',
+            b'{"kind": "mystery", "version": 1}\n',
+            b'\xff\xfe\n',
+            b'\n',
+        ):
+            with self.subTest(payload=payload):
+                client = self.connect()
+                client.sendall(payload)
+                self.assertTrue(closed_by_peer(client))
+                client.close()
+        self.assert_serving()
+
+    def test_nested_json_bomb_drops_only_that_client(self) -> None:
+        bomb = self.connect()
+        bomb.sendall(b'[' * (MAX_PACKET - 1) + b'\n')
+        self.assertTrue(closed_by_peer(bomb))
+        deep = self.connect()
+        deep.sendall(b'{"a":' * 20000 + b'1' + b'}' * 20000 + b'\n')
+        self.assertTrue(closed_by_peer(deep))
+        self.assert_serving()
+        self.assertEqual(self.drain()[-1]['name'], 'begin')
+
+    def test_bomb_cannot_kill_an_established_helper_session(self) -> None:
+        helper = self.helper()
+        bomb = self.connect()
+        bomb.sendall(b'[' * 200000 + b'\n')
+        self.assertTrue(closed_by_peer(bomb))
+        self.assertTrue(self.bridge.connected)
+        self.assertTrue(self.bridge.send({'kind': 'preview', 'view': {}}))
+        self.assertEqual(read_line(helper)['kind'], 'preview')
+
+    def test_oversized_line_is_dropped(self) -> None:
+        client = self.connect()
+        client.sendall(b'x' * (MAX_PACKET + 10))
+        self.assertTrue(closed_by_peer(client))
+        self.assert_serving()
+
+    def test_command_flood_leaves_server_alive(self) -> None:
+        flooder = self.connect()
+        flooder.sendall(packet({'kind': 'command', 'name': 'begin'}) * 500)
+        self.assertTrue(wait_for(lambda: self.bridge.incoming.full()))
+        self.assertIsNotNone(self.bridge.thread)
+        assert self.bridge.thread is not None
+        self.assertTrue(self.bridge.thread.is_alive())
+        self.assertFalse(self.bridge.stop_event.is_set())
+        with self.assertRaisesRegex(CommandRejected, 'Busy'):
+            command('end', self.path)
+        self.drain()
+        self.assert_serving('cancel')
+
+    def test_helper_message_flood_does_not_disconnect_helper(self) -> None:
+        helper = self.helper()
+        helper.sendall(packet({'kind': 'targets', 'targets': []}) * 400)
+        self.assertTrue(wait_for(lambda: self.bridge.incoming.full()))
+        time.sleep(0.1)
+        self.assertTrue(self.bridge.connected)
+        self.assertFalse(self.bridge.stop_event.is_set())
+        self.drain()
+        self.assert_serving()
+
+    def test_idle_clients_cannot_starve_the_cap(self) -> None:
+        idle = [self.connect() for _ in range(8)]
+        self.assertTrue(all(closed_by_peer(s) for s in idle))
+        self.assertEqual(command('begin', self.path)['ok'], True)
+
+    def test_cap_of_eight_clients_is_kept(self) -> None:
+        idle = [self.connect() for _ in range(8)]
+        time.sleep(0.05)
+        ninth = self.connect()
+        self.assertTrue(closed_by_peer(ninth, timeout=0.25))
+        self.assertTrue(all(closed_by_peer(s) for s in idle))
+
+    def test_partial_line_is_dropped_after_timeout(self) -> None:
+        client = self.connect()
+        for _ in range(3):  # Dribbling bytes does not extend the deadline of a partial line.
+            client.sendall(b'{"kind"')
+            time.sleep(0.05)
+        self.assertTrue(closed_by_peer(client))
+        self.assert_serving()
+
+    def test_partial_line_from_helper_drops_helper_only(self) -> None:
+        helper = self.helper()
+        helper.sendall(b'{"kind": "context"')
+        self.assertTrue(closed_by_peer(helper))
+        self.assertTrue(wait_for(lambda: not self.bridge.connected))
+        self.assertEqual(self.drain()[-1]['kind'], 'disconnected')
+        self.assert_serving()
+
+    def test_silent_connected_helper_is_not_idle_dropped(self) -> None:
+        self.helper()
+        time.sleep(0.8)
+        self.assertTrue(self.bridge.connected)
+
+    def test_helper_roundtrip(self) -> None:
+        helper = self.helper()
+        self.assertTrue(self.bridge.send({'kind': 'preview', 'view': {'active': True}}))
+        self.assertTrue(read_line(helper)['view']['active'])
+        helper.sendall(packet({'kind': 'targets', 'window': 'w', 'targets': []}))
+        self.assertEqual(self.bridge.incoming.get(timeout=1)['kind'], 'targets')
+        helper.sendall(packet({'kind': 'command', 'name': 'cancel', 'reason': 'Moved'}))
+        self.assertEqual(self.bridge.incoming.get(timeout=1)['reason'], 'Moved')
+        helper.sendall(packet({'kind': 'command', 'name': 'exec'}))
+        self.assertTrue(command('end', self.path)['ok'])
+        self.assertEqual([m['name'] for m in self.drain()], ['end'])
+
+    def test_second_helper_is_refused(self) -> None:
+        self.helper()
+        second = self.connect()
+        second.sendall(packet({'kind': 'hello', 'role': 'desktop'}))
+        reply = read_line(second)
+        self.assertFalse(reply['ok'])
+        self.assertTrue(closed_by_peer(second))
+        self.assertTrue(self.bridge.connected)
+
+    def test_queued_commands_are_never_replayed_to_a_new_helper(self) -> None:
+        first = self.helper()
+        first.close()
+        self.assertTrue(wait_for(lambda: not self.bridge.connected))
+        self.assertFalse(self.bridge.send({'kind': 'execute'}))
+        self.bridge.outgoing.append(('execute', packet({'kind': 'execute', 'stale': True})))
+        second = self.helper()
+        self.assertFalse(self.bridge.outgoing)
+        second.settimeout(0.3)
+        with self.assertRaises(TimeoutError):
+            second.recv(4096)
+
+    def test_peer_uid_is_checked_by_socket_permissions(self) -> None:
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.path.parent.stat().st_mode & 0o077, 0)
+
+    def test_second_server_refuses_to_replace_a_live_one(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, 'already running'):
+            Bridge(self.path).start()
+        self.assert_serving()
+
+    def test_stale_socket_is_replaced_and_non_socket_is_protected(self) -> None:
+        self.bridge.close()
+        self.assertFalse(self.path.exists())
+        stale = socket.socket(socket.AF_UNIX)
+        stale.bind(str(self.path))
+        stale.close()
+        replacement = Bridge(self.path)
+        replacement.start()
+        self.addCleanup(replacement.close)
+        self.assertTrue(command('begin', self.path)['ok'])
+        replacement.close()
+        self.path.write_text('precious')
+        with self.assertRaisesRegex(ValueError, 'not a socket'):
+            Bridge(self.path).start()
+        self.assertEqual(self.path.read_text(), 'precious')
+
+    def test_runtime_directory_environment_is_private(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            os.chmod(root, 0o700)
+            old = os.environ.get('XDG_RUNTIME_DIR')
+            os.environ['XDG_RUNTIME_DIR'] = root
+            try:
+                from eyecursor import paths
+
+                bridge = Bridge(paths.socket_path())
+                bridge.start()
+            finally:
+                if old is None:
+                    del os.environ['XDG_RUNTIME_DIR']
+                else:
+                    os.environ['XDG_RUNTIME_DIR'] = old
+            try:
+                self.assertEqual(Path(root, 'eyecursor').stat().st_mode & 0o777, 0o700)
+                self.assertTrue(command('begin', bridge.path)['ok'])
+            finally:
+                bridge.close()
 
 
 if __name__ == '__main__':

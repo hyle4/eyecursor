@@ -1,7 +1,9 @@
 """Pure gaze selection; never reads devices or sends desktop input."""
 
 import math
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from typing import Any, Self
 
 
 @dataclass(frozen=True)
@@ -11,13 +13,15 @@ class Rect:
     width: float
     height: float
 
-    def distance(self, x, y):
+    def distance(self, x: float, y: float) -> float:
+        """Distance from a point to the rectangle; zero inside it."""
         return math.hypot(
             max(self.x - x, 0, x - self.x - self.width),
             max(self.y - y, 0, y - self.y - self.height),
         )
 
-    def usable(self):
+    def usable(self) -> bool:
+        """True for a finite rectangle with positive area."""
         return (
             all(math.isfinite(v) for v in asdict(self).values())
             and self.width > 0
@@ -34,7 +38,8 @@ class GazeSample:
     blink: bool = False
     uncertainty: float = 80
 
-    def fresh(self, now, maximum_age):
+    def fresh(self, now: float, maximum_age: float) -> bool:
+        """True for a valid, open-eyed, recent, finite sample."""
         return (
             self.valid
             and not self.blink
@@ -54,7 +59,8 @@ class TargetCandidate:
     action: str = 'activate'
 
     @classmethod
-    def from_dict(cls, value):
+    def from_dict(cls, value: dict[str, Any]) -> Self:
+        """Build a candidate from an untrusted mapping; raises on malformed bounds."""
         bounds = Rect(**value['bounds'])
         if not bounds.usable():
             raise ValueError('Invalid target bounds')
@@ -94,39 +100,51 @@ class InteractionSession:
 
 
 class SonarEngine:
+    """Turns gaze samples and target snapshots into one previewed, confirmable selection."""
+
     def __init__(
         self,
-        acquisition_ms=180,
-        hysteresis_ms=120,
-        sample_age_ms=150,
-        radius=80,
-        blink_grace_ms=300,
-    ):
+        acquisition_ms: float = 180,
+        hysteresis_ms: float = 120,
+        sample_age_ms: float = 150,
+        radius: float = 80,
+        blink_grace_ms: float = 300,
+    ) -> None:
         self.acquisition = acquisition_ms / 1000
         self.hysteresis = hysteresis_ms / 1000
         self.maximum_age = sample_age_ms / 1000
         self.blink_grace = blink_grace_ms / 1000
         self.radius = radius
         self.sample = GazeSample(0)
-        self.targets = []
+        self.targets: list[TargetCandidate] = []
         self.window = ''
-        self.targets_time = 0
+        self.targets_time = 0.0
         self.targets_available = False
-        self.session = None
+        self.session: InteractionSession | None = None
         self.paused = False
         self.counter = 0
-        self.blink_since = None
-        self.last_now = 0
+        self.blink_since: float | None = None
+        self.last_now = 0.0
         self.trigger_label = 'F8'
 
-    def configure(self, acquisition_ms, hysteresis_ms, sample_age_ms, radius):
+    def configure(
+        self, acquisition_ms: float, hysteresis_ms: float, sample_age_ms: float, radius: float
+    ) -> None:
+        """Apply new comfort settings; cancels any gesture in progress."""
         self.cancel('Comfort settings changed')
         self.acquisition = acquisition_ms / 1000
         self.hysteresis = hysteresis_ms / 1000
         self.maximum_age = sample_age_ms / 1000
         self.radius = radius
 
-    def context(self, window, targets, timestamp, available=True):
+    def context(
+        self,
+        window: str,
+        targets: list[TargetCandidate],
+        timestamp: float,
+        available: bool = True,
+    ) -> None:
+        """Install the latest target snapshot for the active window."""
         if window != self.window:
             self.cancel('Window changed')
         self.window, self.targets_time, self.targets_available = window, timestamp, available
@@ -134,7 +152,7 @@ class SonarEngine:
         if self.session and self.session.selected and self._current(self.session.selected) is None:
             self.cancel('Target changed')
 
-    def _current(self, target):
+    def _current(self, target: TargetCandidate) -> TargetCandidate | None:
         return next(
             (
                 t
@@ -146,14 +164,16 @@ class SonarEngine:
             None,
         )
 
-    def press(self, now):
+    def press(self, now: float) -> None:
+        """Start a gesture (trigger pressed); key repeat is ignored."""
         if self.paused or (self.session and self.session.held):
             return  # Repeat cannot revive cancellation or start a new gesture.
         self.counter += 1
         self.session = InteractionSession(self.counter, self.window)
         self.tick(now)
 
-    def cancel(self, reason='Cancelled'):
+    def cancel(self, reason: str = 'Cancelled') -> None:
+        """Cancel the current gesture; it cannot revive until the trigger is pressed again."""
         if self.session:
             self.session.cancelled = True
             self.session.ready = False
@@ -171,16 +191,19 @@ class SonarEngine:
                 else 0
             )
 
-    def pause(self, value=True):
+    def pause(self, value: bool = True) -> None:
+        """Pause or resume selection."""
         self.paused = value
         self.cancel('Paused' if value else 'Ready')
 
-    def observe(self, sample, now):
+    def observe(self, sample: GazeSample, now: float) -> None:
+        """Accept a gaze sample; samples older than the latest are ignored."""
         if sample.timestamp >= self.sample.timestamp:
             self.sample = sample
             self.tick(now)
 
-    def tick(self, now):
+    def tick(self, now: float) -> None:
+        """Advance the gesture state machine to ``now``."""
         if now < self.last_now:
             self.cancel('Clock discontinuity')
         self.last_now = now
@@ -236,7 +259,12 @@ class SonarEngine:
                 return
         else:
             chosen = candidates[0]
-            if session.ready and session.selected in candidates:
+            if session.ready and session.selected not in candidates:
+                # The armed target left reach (or vanished): never keep it armed for release.
+                session.ready = False
+                session.selected = session.pending = None
+                session.reason = 'Settling on target'
+            elif session.ready and session.selected in candidates:
                 previous = session.selected
                 old_distance = previous.bounds.distance(self.sample.x, self.sample.y)
                 new_distance = chosen.bounds.distance(self.sample.x, self.sample.y)
@@ -256,7 +284,8 @@ class SonarEngine:
             session.selected = chosen
             session.reason = 'Settling on target'
 
-    def cycle(self, direction, now):
+    def cycle(self, direction: int, now: float) -> None:
+        """Manually step the selection among nearby candidates."""
         self.tick(now)
         session = self.session
         if not session or session.cancelled or session.scrolling or not session.candidates:
@@ -273,7 +302,8 @@ class SonarEngine:
         session.manual_choice, session.ready = True, True
         session.reason = 'Release to activate'
 
-    def scroll(self, direction, now):
+    def scroll(self, direction: int, now: float) -> bool:
+        """Switch the gesture to scrolling; True when accepted."""
         self.tick(now)
         session = self.session
         if not session or session.cancelled or direction not in (-1, 1):
@@ -284,7 +314,8 @@ class SonarEngine:
         session.reason = 'Scrolling · release to stop'
         return True
 
-    def release(self, now):
+    def release(self, now: float) -> ActionIntent | None:
+        """End the gesture; returns an intent only when a ready target is still valid."""
         self.tick(now)
         session = self.session
         if not session or not session.held:
@@ -304,10 +335,12 @@ class SonarEngine:
         session.ready = False
         return intent
 
-    def view(self):
+    def view(self) -> dict[str, Any]:
+        """Snapshot of what the overlay should show."""
         session = self.session
-        active = bool(session and session.held and not session.cancelled)
-        selected = session.selected if active else None
+        live = session if session and session.held and not session.cancelled else None
+        active = live is not None
+        selected = live.selected if live else None
         notice = bool(
             session and session.held and session.cancelled and self.last_now < session.notice_until
         )
@@ -316,17 +349,15 @@ class SonarEngine:
             'notice': notice,
             'state': 'Paused'
             if self.paused
-            else (
-                'Scrolling' if active and session.scrolling else 'Selecting' if active else 'Ready'
-            ),
+            else ('Scrolling' if live and live.scrolling else 'Selecting' if live else 'Ready'),
             'message': session.reason
             if session and session.held
             else ('Paused' if self.paused else f'Hold {self.trigger_label} to select'),
-            'ready': bool(active and session.ready),
+            'ready': bool(live and live.ready),
             'selected': asdict(selected) if selected else None,
             'alternatives': [
                 asdict(t)
-                for t in (session.candidates if active else [])
+                for t in (live.candidates if live else [])
                 if not selected or t.identity != selected.identity
             ][:3],
         }
@@ -335,10 +366,11 @@ class SonarEngine:
 class ActionDispatcher:
     """One attempt per gesture, including failed or uncertain attempts."""
 
-    def __init__(self, execute, enabled=False):
+    def __init__(self, execute: Callable[[ActionIntent], object], enabled: bool = False) -> None:
         self.execute, self.enabled, self.last_session = execute, enabled, 0
 
-    def dispatch(self, intent):
+    def dispatch(self, intent: ActionIntent | None) -> bool:
+        """Run ``execute`` once per session; False when skipped."""
         if intent is None or intent.session <= self.last_session:
             return False
         self.last_session = intent.session
