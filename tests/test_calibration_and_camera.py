@@ -385,6 +385,30 @@ class CalibrationStatisticsTests(unittest.TestCase):
         )
         self.assertNotIn('lighting', ok)
 
+    def test_samples_outside_the_head_box_are_not_used(self):
+        session = CalibrationSession(1000, 800)
+        still = [0.0] * 4 + [0.0, 0.0, 1.0, 1.0] + [0.3, 0.3]
+        now = 10.0
+        for _ in range(30):  # sets the reference pose, then settles and samples
+            now += 0.05
+            session.collect(still, None, now)
+        progress = (session.index, session.count)
+        lowered = [0.0] * 4 + [0.0, 0.05, 1.0, 1.0] + [0.3, 0.3]
+        for _ in range(5):
+            now += 0.05
+            session.collect(lowered, None, now)
+        self.assertEqual((session.index, session.count), progress)
+        self.assertIn('Move your head a little up', session.progress().message)
+        closer_right = [0.0] * 4 + [-0.05, 0.0, 0.9, 0.9] + [0.3, 0.3]
+        session.collect(closer_right, None, now + 0.05)
+        self.assertIn('right and back', session.hint)
+        for _ in range(10):
+            now += 0.05
+            session.collect(still, None, now + 0.1)
+        self.assertGreater((session.index, session.count), progress)
+        self.assertIsNone(session.hint)
+        self.assertEqual(session.progress().message, 'Look comfortably toward the marker')
+
     def test_slow_head_drift_is_reported(self):
         session = CalibrationSession(1000, 800)
         for i in range(100):

@@ -88,8 +88,11 @@ Sonar shows text-only health information and never displays or stores the image.
   15 fps or less usually needs more light to speed up.
 - **"Not enough valid validation samples"**: too many frames were rejected
   (blinks, face lost). Retry and keep your face in view.
-- **"Calibration paused: marker timed out"**: a marker received no usable
-  frames for 15 seconds. Retry when comfortable.
+- **"Calibration paused: marker timed out because your head stayed away from
+  where calibration started"**: the overlay asked you to move your head back and
+  15 seconds passed. Settle into a position you can hold, then retry.
+- **"Calibration paused: marker timed out because no usable frames arrived"**:
+  your face or eyes were not found for 15 seconds. Retry when comfortable.
 - **"Saved calibration expired / belongs to a different camera or display"**:
   expected after seven days or after a monitor or camera change. Calibrate again.
 - **"Saved calibration ... was set aside"**: the profile was invalid and was

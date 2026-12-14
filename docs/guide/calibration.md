@@ -27,6 +27,13 @@ first checks the camera, then starts calibration. To redo it later, press
    frames. Frames that disagree with the rest are discarded and the remainder are
    averaged in groups of five, so webcam jitter does not pull the result toward the
    centre of the screen. The model uses only iris and eyelid measurements.
+
+   It maps where your eyes point *within your head* to the screen, so your head
+   must stay where it was when calibration began. The first frames set that
+   position; if your head later moves more than about 2% of the camera image (or
+   5% nearer or farther), frames are not used and the overlay says which way to
+   move back, for example "Move your head a little up". Resting your chin or
+   elbows makes this easy.
 3. **Four validation markers.** Four *independent* locations between the grid
    markers, one near each edge, measure how well the fitted model predicts where
    you look, through the same smoothing that Sonar applies during use.

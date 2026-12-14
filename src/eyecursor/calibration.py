@@ -67,6 +67,13 @@ BLOCK = 5
 # frame-to-frame spread, or drift between the first and last markers.
 HEAD_MOTION_LIMIT = 0.03
 HEAD_DRIFT_LIMIT = 0.04
+# Head box: the gaze model maps eye-in-head measurements to the screen, so every sample must
+# come from the same head pose. The first REFERENCE_SAMPLES valid frames set the pose; later
+# frames outside the box are not used and the overlay says which way to move back. A head
+# offset of 0.01 of the frame moved gaze by about 20 px in real calibrations.
+REFERENCE_SAMPLES = 10
+HEAD_BOX = 0.02
+DISTANCE_BOX = 0.05
 
 
 def robust_blocks(samples: list[Any], block: int = BLOCK) -> list[Any]:
@@ -136,6 +143,10 @@ class CalibrationSession:
         self.raw_errors: list[tuple[float, float]] = []
         self.check_features: list[Any] = []
         self.check_times: list[float] = []
+        self.reference: Any = None
+        self._reference_samples: list[Any] = []
+        self.hint: str | None = None
+        self.out_of_box = 0
 
     @property
     def point(self) -> tuple[float, float]:
@@ -154,7 +165,9 @@ class CalibrationSession:
             samples=self.count,
             message=message
             or (
-                'Paused · Space to resume' if self.paused else 'Look comfortably toward the marker'
+                'Paused · Space to resume'
+                if self.paused
+                else self.hint or 'Look comfortably toward the marker'
             ),
         )
 
@@ -173,6 +186,8 @@ class CalibrationSession:
             drift = float(np.abs(heads[-edge:].mean(axis=0) - heads[:edge].mean(axis=0)).max())
             if drift > HEAD_DRIFT_LIMIT:
                 motion = max(motion, HEAD_MOTION_LIMIT * 2)
+        if self.out_of_box > max(10, self.frames // 4):
+            motion = max(motion, HEAD_MOTION_LIMIT * 2)
         return calibration_advice(
             fps=fps,
             brightness=brightness,
@@ -236,6 +251,41 @@ class CalibrationSession:
             'checks': checks,
         }
 
+    def _inside_head_box(self, features: Any) -> bool:
+        """Track the reference head pose; False (with a hint) while the head is away from it."""
+        if len(features) < 8:
+            return True
+        pose = [float(v) for v in features[4:8]]
+        if self.reference is None:
+            self._reference_samples.append(pose)
+            if len(self._reference_samples) >= REFERENCE_SAMPLES:
+                count = len(self._reference_samples)
+                columns = zip(*self._reference_samples, strict=True)
+                self.reference = [sum(column) / count for column in columns]
+            return True
+        dx, dy = pose[0] - self.reference[0], pose[1] - self.reference[1]
+        distance = (pose[2] + pose[3]) / 2 - (self.reference[2] + self.reference[3]) / 2
+        moves = []
+        # Features come from a mirrored image: moving to your right moves the face right.
+        if dy > HEAD_BOX:
+            moves.append('up')
+        elif dy < -HEAD_BOX:
+            moves.append('down')
+        if dx > HEAD_BOX:
+            moves.append('left')
+        elif dx < -HEAD_BOX:
+            moves.append('right')
+        # Scale is the starting face size over the current one: below 1 means closer.
+        if distance < -DISTANCE_BOX:
+            moves.append('back')
+        elif distance > DISTANCE_BOX:
+            moves.append('closer')
+        if moves:
+            self.hint = f'Move your head a little {" and ".join(moves)}, back to where you started'
+            return False
+        self.hint = None
+        return True
+
     def _settle(self, now: float, seconds: float = SETTLE_SECONDS) -> None:
         # A blink never shortens a longer wait that is already running.
         self.settle_until = max(self.settle_until or now, now + seconds)
@@ -263,6 +313,10 @@ class CalibrationSession:
             self._settle(now)
         if len(features) >= 6:
             self._heads.append((float(features[4]), float(features[5])))
+        if not self._inside_head_box(features):
+            self.out_of_box += 1
+            self._settle(now, BLINK_SETTLE_SECONDS)
+            return None
         raw = prediction
         if self.index >= TRAINING and prediction is not None and self.smoother is not None:
             # Feed the smoother while settling too, so it has converged when sampling starts.

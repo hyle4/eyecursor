@@ -380,9 +380,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                     tracker.fit(session.features, session.labels)
                 elif event == 'timeout':
                     tracker.model = None
+                    reason = (
+                        'your head stayed away from where calibration started'
+                        if session.hint
+                        else 'no usable frames arrived'
+                    )
                     emit(
                         'error',
-                        message='Calibration paused: marker timed out. Retry when comfortable.',
+                        message=(
+                            f'Calibration paused: marker timed out because {reason}. '
+                            'Retry when comfortable.'
+                        ),
                     )
                 elif event == 'validate':
                     write_report(session, tracker)

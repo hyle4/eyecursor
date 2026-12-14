@@ -286,6 +286,7 @@ class FakeSession:
         self.features, self.labels, self.errors = [], [], []
         self.failed = False
         self.calls = 0
+        self.hint = None
 
     def collect(self, features, prediction, now, blink=False):
         self.calls += 1
