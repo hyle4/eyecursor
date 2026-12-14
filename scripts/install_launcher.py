@@ -135,14 +135,39 @@ def refresh_desktop_database(directory: Path, *, check: bool) -> None:
         subprocess.run(['update-desktop-database', str(directory)], check=check)
 
 
+KEEP_BACKUPS = 3
+
+
+def prune_launcher_backups(destination: Path, keep: int = KEEP_BACKUPS) -> list[Path]:
+    """Keep only the newest ``keep`` launcher backups; returns what was removed."""
+    backups = sorted(destination.parent.glob(destination.name + '.backup-*'), key=lambda p: p.name)
+    stale = backups[:-keep] if keep else backups
+    for path in stale:
+        path.unlink(missing_ok=True)
+    return stale
+
+
 def uninstall_launcher() -> list[Path]:
-    """Remove the installed and staged launcher; absent files are fine. Returns what was removed."""
+    """Remove the installed and staged launcher; absent files are fine. Returns what was removed.
+
+    A launcher the user edited (its content differs from what this checkout installs) is backed
+    up next to it first, so local changes are never lost.
+    """
     removed = []
     destination = launcher_destination()
+    if destination.is_file() and not destination.is_symlink():
+        try:
+            edited = destination.read_text() != render_launcher()
+        except (OSError, UnicodeDecodeError):
+            edited = True
+        if edited:
+            stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+            shutil.copy2(destination, destination.with_name(destination.name + '.backup-' + stamp))
     for path in (destination, stage_path()):
         if path.is_file() or path.is_symlink():
             path.unlink()
             removed.append(path)
+    prune_launcher_backups(destination)
     if removed:
         refresh_desktop_database(destination.parent, check=False)
     return removed

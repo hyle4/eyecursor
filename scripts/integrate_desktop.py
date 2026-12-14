@@ -22,6 +22,8 @@ from eyecursor.config import ConfigManager  # noqa: E402  (standard library only
 
 MARKER = 'require("hypr.eyecursor") -- Eyecursor managed controls'
 MODULE_REQUIRE = 'require("hypr.eyecursor")'
+# systemd refuses to start an executable whose path contains these, however it is quoted.
+UNIT_UNSAFE = re.compile(r'["\'\\$\x00-\x1f\x7f]')
 KEEP_BACKUPS = 3
 COMMANDS = ('begin', 'end', 'cancel', 'next', 'previous', 'up', 'down', 'settings', 'pause')
 
@@ -33,9 +35,12 @@ class UnsupportedLayoutError(RuntimeError):
 def render_bindings(root: Path = ROOT, key: str = 'F8') -> str:
     if not re.fullmatch(r'[A-Za-z0-9_]+', key):
         raise ValueError('Trigger must be a single keysym, for example F8')
+    if re.search(r'[\x00-\x1f\x7f]', str(root)):
+        raise ValueError('The checkout path cannot contain control characters')
     ctl = shlex.quote(str(root / '.venv/bin/eyecursor-ctl'))
-    # Lua strings use JSON escaping; shell commands use shlex quoting separately.
-    commands = {name: json.dumps(ctl + ' ' + name) for name in COMMANDS}
+    # Lua strings use JSON escaping (raw UTF-8, since Lua has no \\uXXXX escapes);
+    # shell commands use shlex quoting separately.
+    commands = {name: json.dumps(ctl + ' ' + name, ensure_ascii=False) for name in COMMANDS}
     return f'''-- Eyecursor: held preview, explicit release, guaranteed Escape/release exits.
 local function finish(command)
   hl.exec_cmd(command)
@@ -80,6 +85,11 @@ def exec_quote(value: str | os.PathLike[str]) -> str:
 
 
 def render_service(root: Path = ROOT) -> str:
+    if UNIT_UNSAFE.search(str(root)):
+        raise ValueError(
+            'systemd cannot start a program whose path contains quotes, backslashes, $ or '
+            f'control characters; move the checkout out of {str(root)!r} and install again'
+        )
     return f"""[Unit]
 Description=Eyecursor Sonar gaze assistance
 After=graphical-session.target
@@ -176,30 +186,33 @@ def warn(message: str) -> None:
     print(f'Warning: {message}', file=sys.stderr)
 
 
-def write_atomic(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f'.{path.name}.eyecursor-tmp')
+def write_atomic(path: Path, data: str | bytes) -> None:
+    """Replace ``path``'s content atomically, writing through symlinks (dotfile managers)."""
+    target = path.resolve() if path.is_symlink() else path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f'.{target.name}.eyecursor-tmp')
     try:
-        temporary.write_text(text)
-        if path.exists():
-            shutil.copymode(path, temporary)
+        temporary.write_bytes(data.encode() if isinstance(data, str) else data)
+        if target.exists():
+            shutil.copymode(target, temporary)
         else:
             temporary.chmod(0o644)
-        temporary.replace(path)
+        temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)
 
 
-def snapshot(*files: Path) -> dict[Path, str | None]:
-    return {path: path.read_text() if path.exists() else None for path in files}
+def snapshot(*files: Path) -> dict[Path, bytes | None]:
+    """Exact bytes of each file (``None`` when absent), for byte-identical rollback."""
+    return {path: path.read_bytes() if path.exists() else None for path in files}
 
 
-def restore(saved: dict[Path, str | None]) -> None:
-    for path, text in saved.items():
-        if text is None:
+def restore(saved: dict[Path, bytes | None]) -> None:
+    for path, data in saved.items():
+        if data is None:
             path.unlink(missing_ok=True)
         else:
-            write_atomic(path, text)
+            write_atomic(path, data)
 
 
 def prune_backups(directory: Path, keep: int = KEEP_BACKUPS) -> list[Path]:
@@ -210,13 +223,28 @@ def prune_backups(directory: Path, keep: int = KEEP_BACKUPS) -> list[Path]:
     return stale
 
 
-def _managed(line: str) -> bool:
-    return line.strip() == MARKER or line.strip().startswith(MODULE_REQUIRE)
+def _managed(line: bytes) -> bool:
+    """The line that loads the Eyecursor module (which uninstall deletes)."""
+    return line.strip() == MARKER.encode() or line.strip().startswith(MODULE_REQUIRE.encode())
 
 
-def strip_managed_line(text: str) -> str:
-    lines = [line for line in text.splitlines() if not _managed(line)]
-    return '\n'.join(lines).rstrip() + '\n'
+def strip_managed_line(data: bytes) -> bytes:
+    """Remove only the managed line, keeping every other byte (line endings included)."""
+    return b''.join(line for line in data.splitlines(keepends=True) if not _managed(line))
+
+
+def add_managed_line(data: bytes) -> bytes:
+    kept = strip_managed_line(data)
+    if kept and not kept.endswith((b'\n', b'\r')):
+        kept += b'\n'
+    return kept + MARKER.encode() + b'\n'
+
+
+def _backup(bindings: Path, data: bytes) -> Path:
+    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    backup = bindings.with_name('bindings.lua.eyecursor-backup-' + stamp)
+    backup.write_bytes(data)
+    return backup
 
 
 def stage(key: str, root: Path = ROOT) -> Path:
@@ -264,15 +292,11 @@ def install_desktop(key: str, root: Path = ROOT) -> Path | None:
         raise RuntimeError(f'hyprctl -j binds failed: {_detail(listing)}')
     validate_conflicts(json.loads(listing.stdout), key)
     saved = snapshot(bindings, module, unit)
-    before = saved[bindings] or ''
-    updated = strip_managed_line(before) + '\n' + MARKER + '\n'
+    before = saved[bindings] or b''
+    updated = add_managed_line(before)
     lua = render_bindings(root, key)
     service = render_service(root)
-    backup = None
-    if updated != before:
-        stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-        backup = bindings.with_name('bindings.lua.eyecursor-backup-' + stamp)
-        backup.write_text(before)
+    backup = _backup(bindings, before) if updated != before else None
     try:
         write_atomic(module, lua)
         write_atomic(bindings, updated)
@@ -285,10 +309,11 @@ def install_desktop(key: str, root: Path = ROOT) -> Path | None:
         restore(saved)
         reload_hyprland(strict=False)
         raise
+    finally:
+        prune_backups(directory)
     config = ConfigManager()
     config.set('trigger_key', key)
     config.save()
-    prune_backups(directory)
     return backup
 
 
@@ -299,12 +324,10 @@ def uninstall_desktop() -> Path | None:
     backup = None
     changed = module.exists()
     if bindings.is_file():
-        before = bindings.read_text()
+        before = bindings.read_bytes()
         updated = strip_managed_line(before)
-        if any(_managed(line) for line in before.splitlines()):
-            stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-            backup = bindings.with_name('bindings.lua.eyecursor-backup-' + stamp)
-            backup.write_text(before)
+        if updated != before:
+            backup = _backup(bindings, before)
             write_atomic(bindings, updated)
             changed = True
     module.unlink(missing_ok=True)

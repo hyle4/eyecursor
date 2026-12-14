@@ -126,12 +126,22 @@ class DeploymentTests(unittest.TestCase):
         self.assertIn('release = true, ignore_mods = true', text)
         self.assertIn('hl.get_current_submap() == "eyecursor-preview"', text)
 
-    def test_service_escapes_specifiers_and_variables(self) -> None:
-        text = render_service(Path('/tmp/a b/50% $x'))
-        self.assertIn('WorkingDirectory=/tmp/a b/50%% $x\n', text)
-        self.assertIn('ExecStart="/tmp/a b/50%% $$x/scripts/run.sh"\n', text)
+    def test_service_escapes_specifiers(self) -> None:
+        text = render_service(Path('/tmp/a b/50% é'))
+        self.assertIn('WorkingDirectory=/tmp/a b/50%% é\n', text)
+        self.assertIn('ExecStart="/tmp/a b/50%% é/scripts/run.sh"\n', text)
+
+    def test_service_refuses_paths_systemd_cannot_execute(self) -> None:
+        for root in ('/tmp/line\nbreak', '/tmp/$x', '/tmp/a"b', "/tmp/a'b", '/tmp/a\\b'):
+            with self.subTest(root=root), self.assertRaises(ValueError):
+                render_service(Path(root))
+
+    def test_non_ascii_checkout_paths_stay_valid_lua(self) -> None:
+        text = render_bindings(Path('/home/josé/eyecursor'), 'F8')
+        self.assertIn('/home/josé/eyecursor/.venv/bin/eyecursor-ctl', text)
+        self.assertNotIn('\\u00e9', text)
         with self.assertRaises(ValueError):
-            render_service(Path('/tmp/line\nbreak'))
+            render_bindings(Path('/tmp/bell\x07'), 'F8')
 
     def test_manual_instructions_list_every_command(self) -> None:
         text = manual_instructions(Path('/opt/my eyes'), 'F7')
@@ -184,7 +194,7 @@ class InstallTests(unittest.TestCase):
             backup = install_desktop('F7')
             self.assertEqual(backup.read_text() if backup else None, OMARCHY_BINDINGS)
             self.assertIn('o.bind("F7"', box.module.read_text())
-            self.assertTrue(box.bindings.read_text().endswith('\n\n' + MARKER + '\n'))
+            self.assertEqual(box.bindings.read_text(), OMARCHY_BINDINGS + MARKER + '\n')
             self.assertTrue(box.bindings.read_text().startswith(OMARCHY_BINDINGS.rstrip()))
             self.assertIn('ExecStart=', box.unit.read_text())
             self.assertEqual(json.loads(box.settings.read_text())['trigger_key'], 'F7')
@@ -301,6 +311,56 @@ class UninstallTests(unittest.TestCase):
             )
             self.assertEqual(prune_backups(box.hypr, keep=1)[0].name, names[0])
             self.assertEqual(len(box.backups()), 1)
+
+
+class FidelityTests(unittest.TestCase):
+    """Install then uninstall must give back the user's bindings byte for byte."""
+
+    def test_round_trip_is_byte_identical(self) -> None:
+        cases = {
+            'crlf': b'-- mine\r\no.bind("SUPER + X", "Example", "true")\r\n',
+            'trailing blank lines': OMARCHY_BINDINGS.encode() + b'\n\n\n',
+            'form feed': b'o.bind("SUPER + X", "Example", "true")\n\x0c\n',
+            'unicode': 'o.bind("SUPER + X", "Café", "true")\n'.encode(),
+        }
+        for name, original in cases.items():
+            with self.subTest(name), sandbox() as box, redirect_stdout(io.StringIO()):
+                box.bindings.write_bytes(original)
+                install_desktop('F7')
+                self.assertIn(MARKER.encode(), box.bindings.read_bytes())
+                self.assertEqual(main(['--uninstall']), 0)
+                self.assertEqual(box.bindings.read_bytes(), original)
+
+    def test_symlinked_bindings_are_edited_through_the_link(self) -> None:
+        with sandbox() as box, redirect_stdout(io.StringIO()):
+            dotfiles = box.home / 'dotfiles/bindings.lua'
+            dotfiles.parent.mkdir()
+            dotfiles.write_text(OMARCHY_BINDINGS)
+            box.bindings.unlink()
+            box.bindings.symlink_to(dotfiles)
+            install_desktop('F7')
+            self.assertTrue(box.bindings.is_symlink())
+            self.assertIn(MARKER, dotfiles.read_text())
+            self.assertEqual(main(['--uninstall']), 0)
+            self.assertTrue(box.bindings.is_symlink())
+            self.assertEqual(dotfiles.read_text(), OMARCHY_BINDINGS)
+
+    def test_failed_installs_do_not_accumulate_backups(self) -> None:
+        with sandbox() as box, mock.patch.dict(os.environ, {'FAKE_DAEMON_RELOAD_RC': '1'}):
+            for _ in range(5):
+                with self.assertRaises(RuntimeError):
+                    install_desktop('F7')
+            self.assertLessEqual(len(box.backups()), 3)
+            self.assertEqual(box.bindings.read_text(), OMARCHY_BINDINGS)
+
+    def test_edited_launcher_is_backed_up_before_uninstall(self) -> None:
+        with sandbox(), redirect_stdout(io.StringIO()):
+            destination = install_launcher.launcher_destination()
+            install_launcher.install(destination, 'user edited entry\n')
+            install_launcher.uninstall_launcher()
+            self.assertFalse(destination.exists())
+            backups = list(destination.parent.glob(destination.name + '.backup-*'))
+            self.assertEqual([path.read_text() for path in backups], ['user edited entry\n'])
 
 
 if __name__ == '__main__':
