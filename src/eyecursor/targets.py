@@ -80,7 +80,7 @@ class AccessibleTargets:
 
     def _visible(self, node: Any) -> bool:
         state = node.get_state_set()
-        return (
+        return bool(
             state.contains(self.api.StateType.SHOWING)
             and state.contains(self.api.StateType.VISIBLE)
             and (

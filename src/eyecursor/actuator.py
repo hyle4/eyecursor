@@ -42,4 +42,4 @@ class NativeActuator:
             return False
         target = TargetCandidate.from_dict(message['target'])
         window = self.compositor.query('activewindow')
-        return self.provider.activate(target, window, permitted)
+        return bool(self.provider.activate(target, window, permitted))

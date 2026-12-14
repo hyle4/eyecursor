@@ -87,12 +87,14 @@ known-first-party = ["eyecursor"]
 python_version = "3.12"
 files = ["src"]
 mypy_path = "src"
-check_untyped_defs = true
-warn_unused_ignores = true
-warn_redundant_casts = true
+strict = true
 warn_unreachable = true
-strict_equality = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+
+[[tool.mypy.overrides]]
+# The tracker adapts EyeGestures classes, which ship without type information.
+module = ["eyecursor.tracker"]
+disallow_subclassing_any = false
 
 [[tool.mypy.overrides]]
 module = ["eyeGestures.*", "mediapipe.*", "sklearn.*", "gi.*", "cairo"]
