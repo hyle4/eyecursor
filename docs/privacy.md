@@ -38,7 +38,7 @@ the tracking process, and no data is sent over the network.**
 
 A calibration profile does not contain images or landmarks, but it encodes **how your
 eyes map to your screen**: the coefficients of a regression model fitted to your
-eye features, plus reference head position and size values. It also records identifiers
+eye and head-pose features, plus reference head position and size values. It also records identifiers
 of the camera device and display it was made for. That is personal, semi-biometric
 information, so Sonar:
 
@@ -56,6 +56,8 @@ reports; describe the problem instead.
 ## What never leaves memory
 
 - Camera frames and anything derived from them pixel-wise.
+- The shape of your face that Sonar averages from the first second of tracking to
+  measure head pose.
 - Gaze coordinates.
 - The labels of the controls you looked at.
 

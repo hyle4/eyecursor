@@ -19,16 +19,27 @@ from pathlib import Path
 from typing import Any, cast
 
 from eyecursor.calibration import PROFILE_MAX_AGE, quarantine_profile, write_profile
+from eyecursor.head_pose import HeadPose
 
 EYEGESTURES_VERSION = '3.2.4'
 MEDIAPIPE_VERSION = '0.10.21'
 # Profiles are bound to the exact vision stack: a MediaPipe change moves landmarks.
-# v4: the gaze model uses only iris and lid features (earlier profiles were biased).
-ADAPTER_ID = f'eyegestures-{EYEGESTURES_VERSION}-mediapipe-{MEDIAPIPE_VERSION}-iris-v4'
-# Feature layout: iris (4), head offset (2), head scale (2), lid openness (2). A five-point
-# calibration with a still head cannot identify head-pose terms, and fitting them anyway
-# biased every prediction toward the screen centre, so only these columns are used.
+# v5: head rotation and position join the iris and lid features.
+ADAPTER_ID = f'eyegestures-{EYEGESTURES_VERSION}-mediapipe-{MEDIAPIPE_VERSION}-headpose-v5'
+# Feature layout: iris (4), head offset (2), head scale (2), lid openness (2), head yaw and
+# pitch (2), direction from the camera to the face across and down (2); angles in radians.
+FEATURE_COUNT = 14
+# The iris and lids measure where the eyes point within the head, standardised by their spread
+# over the calibration grid.
 GAZE_COLUMNS = (0, 1, 2, 3, 8, 9)
+# Where you look is where the eyes point within the head, plus where the head points, plus
+# where the head is: at a distance D a screen point moves by about D per radian of any of the
+# three. So yaw and the direction across share one coefficient, as do pitch and down, learned
+# from the calibration step in which the head turns while the eyes stay on one point.
+HEAD_PAIRS = ((10, 12), (11, 13))
+# Fixed scale for the head terms (about 3 degrees) rather than their spread: when the head
+# barely moved, pose noise alone must not be fitted into a large coefficient.
+HEAD_SCALE = 0.05
 RIDGE_ALPHA = 0.1
 CLOCK_SKEW = 300  # seconds a profile's timestamp may lead this clock
 
@@ -154,6 +165,7 @@ class FaceTracker:
 
         self.np = np
         self.gestures = _build_gestures()
+        self.head_pose = HeadPose()
         self.model = None
         self.uncertainty = 80.0
 
@@ -172,13 +184,17 @@ class FaceTracker:
             # EyeGestures Eye._process mutates pupil y in the face array and its
             # getLandmarks transforms the scale row as if it were an eye point.
             # Extract directly from the fresh graph result to preserve iris motion.
-            landmarks = self.np.asarray(
+            width, height = frame.shape[1], frame.shape[0]
+            points = self.np.asarray(
                 [
-                    (p.x * frame.shape[1], p.y * frame.shape[0])
+                    (p.x * width, p.y * height, p.z * width)
                     for p in result.multi_face_landmarks[0].landmark
                 ]
             )
+            landmarks = points[:, :2]
             self.gestures.face.landmarks = landmarks
+            # Every face frame feeds the pose estimate, so its reference builds during blinks.
+            pose = self.head_pose.update(points, width, height)
             iris = iris_features(landmarks)
             openness = eye_openness(landmarks)
             if iris is None or openness is None:
@@ -195,7 +211,9 @@ class FaceTracker:
                 [frame.shape[1], frame.shape[0]]
             )
             scale = self.gestures.starting_size[0] / size
-            features = self.np.asarray(iris + list(head) + list(scale) + openness)
+            if pose is None:
+                return None, blink
+            features = self.np.asarray(iris + list(head) + list(scale) + openness + list(pose))
             if not self.np.isfinite(features).all():
                 return None, bool(blink)
             return features, bool(blink)
@@ -207,6 +225,7 @@ class FaceTracker:
         fresh = _build_gestures()
         previous, was_closed = self.gestures, self._closed
         self.gestures, self.model, self._closed = fresh, None, False
+        self.head_pose = HeadPose()
         if not was_closed:
             with contextlib.suppress(Exception):
                 previous.finder.mp_face_mesh.close()
@@ -221,19 +240,32 @@ class FaceTracker:
     def fit(self, features: Any, labels: Any) -> None:
         """Fit the screen-position model on calibration samples.
 
-        Columns outside ``GAZE_COLUMNS`` are zeroed before fitting, so their coefficients are
-        exactly zero while the model (and the saved profile) keep the full feature layout.
+        Only ``GAZE_COLUMNS`` and the paired head terms are used; every other coefficient is
+        exactly zero, while the model (and the saved profile) keep the full feature layout.
         """
         from sklearn.linear_model import Ridge
-        from sklearn.pipeline import make_pipeline
-        from sklearn.preprocessing import StandardScaler
 
-        data = self.np.array(features, dtype=float)
-        if data.ndim == 2 and data.shape[1] > max(GAZE_COLUMNS):
-            nuisance = [i for i in range(data.shape[1]) if i not in GAZE_COLUMNS]
-            data[:, nuisance] = 0.0
-        self.model = make_pipeline(StandardScaler(), Ridge(alpha=RIDGE_ALPHA))
-        self.model.fit(data, self.np.asarray(labels))
+        np = self.np
+        data = np.array(features, dtype=float)
+        if data.ndim != 2 or data.shape[1] != FEATURE_COUNT or not np.isfinite(data).all():
+            raise ValueError(f'calibration needs rows of {FEATURE_COUNT} finite features')
+        mean = data.mean(axis=0)
+        scale = data.std(axis=0)
+        scale[scale < 1e-9] = 1.0
+        for pair in HEAD_PAIRS:
+            scale[list(pair)] = HEAD_SCALE
+        standard = (data - mean) / scale
+        design = np.column_stack(
+            [standard[:, GAZE_COLUMNS]]
+            + [standard[:, list(pair)].sum(axis=1) for pair in HEAD_PAIRS]
+        )
+        ridge = Ridge(alpha=RIDGE_ALPHA).fit(design, np.asarray(labels, dtype=float))
+        coef = np.zeros((2, FEATURE_COUNT))
+        coef[:, GAZE_COLUMNS] = ridge.coef_[:, : len(GAZE_COLUMNS)]
+        for offset, pair in enumerate(HEAD_PAIRS):
+            for column in pair:
+                coef[:, column] = ridge.coef_[:, len(GAZE_COLUMNS) + offset]
+        self.model = _NumericModel(mean, scale, coef, np.asarray(ridge.intercept_, dtype=float))
 
     def predict(self, features: Any) -> Any:
         """Screen position for a feature vector, or None."""
@@ -264,10 +296,9 @@ class FaceTracker:
 
     def save(self, path: str | Path, identity: dict[str, Any], quality: dict[str, Any]) -> None:
         """Write the fitted model as a numbers-only profile; raises OSError or ValueError."""
-        steps = getattr(self.model, 'steps', None)
-        if steps is None:
+        model = self.model
+        if not isinstance(model, _NumericModel):
             raise ValueError('No fitted model to save')
-        scaler, ridge = steps[0][1], steps[1][1]
         write_profile(
             path,
             {
@@ -277,10 +308,10 @@ class FaceTracker:
                 'created': time.time(),
                 'quality': quality,
                 'uncertainty': self.uncertainty,
-                'mean': scaler.mean_.tolist(),
-                'scale': scaler.scale_.tolist(),
-                'coef': ridge.coef_.tolist(),
-                'intercept': ridge.intercept_.tolist(),
+                'mean': model.mean.tolist(),
+                'scale': model.scale.tolist(),
+                'coef': model.coef.tolist(),
+                'intercept': model.intercept.tolist(),
                 'head_position': self.gestures.starting_head_position.tolist(),
                 'head_size': self.gestures.starting_size.tolist(),
             },
@@ -349,7 +380,7 @@ class FaceTracker:
             or scale.shape != mean.shape
             or coef.shape != (2, len(mean))
             or intercept.shape != (2,)
-            or len(mean) != 10
+            or len(mean) != FEATURE_COUNT
             or (scale <= 0).any()
             or not all(np.isfinite(a).all() for a in (mean, scale, coef, intercept))
             or isinstance(uncertainty, bool)

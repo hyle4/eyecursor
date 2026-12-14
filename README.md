@@ -77,7 +77,8 @@ launcher entry. Remove everything with `./scripts/install.sh --uninstall`.
 ### Launch and calibrate
 
 Open **Super+Space** and search for **Eyecursor Sonar**. Press **Start Sonar** to check the camera,
-calibrate (nine training markers, four independent validation markers) and then enable
+calibrate (nine training markers, a short head-turn step, four independent validation
+markers) and then enable
 confirmed actions. For a preview-only trial, leave **Enable confirmed actions** off.
 
 ## Controls

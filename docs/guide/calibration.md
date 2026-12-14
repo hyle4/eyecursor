@@ -26,18 +26,25 @@ first checks the camera, then starts calibration. To redo it later, press
    marker appears, so your eyes and the camera have settled, then collects 20 valid
    frames. Frames that disagree with the rest are discarded and the remainder are
    averaged in groups of five, so webcam jitter does not pull the result toward the
-   centre of the screen. The model uses only iris and eyelid measurements.
+   centre of the screen.
 
-   It maps where your eyes point *within your head* to the screen, so your head
-   must stay where it was when calibration began. The first frames set that
-   position; if your head later moves more than about 2% of the camera image (or
-   5% nearer or farther), frames are not used and the overlay says which way to
-   move back, for example "Move your head a little up". Resting your chin or
-   elbows makes this easy.
-3. **Four validation markers.** Four *independent* locations between the grid
+   The grid measures where your eyes point *within your head*, so your head must
+   stay where it was when calibration began. The first frames set that position;
+   if your head later moves more than about 2% of the camera image (or 5% nearer
+   or farther), frames are not used and the overlay says which way to move back,
+   for example "Move your head a little up". Resting your chin or elbows makes
+   this easy.
+3. **Head step.** Keep looking at the centre marker and slowly turn your head a
+   little: left, right, up and down, for about five seconds. Turning your head
+   moves your eyes within it, so this step teaches Sonar how much where your head
+   points, and where it is, moves your gaze. Afterwards Sonar follows your gaze
+   when your head turns, instead of mistaking a head turn for an eye movement. If
+   you cannot move your head, keep still: calibration still works, without that
+   compensation.
+4. **Four validation markers.** Four *independent* locations between the grid
    markers, one near each edge, measure how well the fitted model predicts where
    you look, through the same smoothing that Sonar applies during use.
-4. **Verdict.** Sonar looks for controls at most **160 logical pixels** from your
+5. **Verdict.** Sonar looks for controls at most **160 logical pixels** from your
    gaze. If the 95th-percentile validation error is within that, calibration is
    accurate. Up to **240 px** it is accepted with *reduced accuracy*: a desktop
    notification says so, previews sometimes land on a neighbouring control, and
@@ -46,8 +53,19 @@ first checks the camera, then starts calibration. To redo it later, press
    model is discarded. The measured error is kept as the tracking *uncertainty*,
    which widens the minimum target reach (never below 48 px).
 
+## How head pose is measured
+
+During the first second of tracking, Sonar averages the 3D face mesh into a shape
+of your face, using only rigid points (nose, eye corners, cheekbones and inner
+forehead; not lids, brows, mouth or the face outline). Each later frame's point
+positions are fitted to that shape to find where your head points and where it
+is. The shape stays in memory and is never saved. The gaze model adds where your
+eyes point within your head, where your head points and where your head is; the
+last two share one coefficient per axis, because at a given distance each moves
+the gaze point by the same amount per degree.
+
 Blink normally. Press **Space** to pause calibration and Space again to resume;
-**Escape** exits. Calibration takes about 20 seconds at 30 fps and about 35
+**Escape** exits. Calibration takes about 25 seconds at 30 fps and about 40
 seconds on a camera that runs at 10 fps. While tracking, Sonar asks the camera to
 keep a constant frame rate instead of slowing down to brighten a dim room (V4L2
 "exposure, dynamic framerate"), and restores the camera's own setting afterwards.

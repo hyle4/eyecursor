@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import json
+import math
 import sys
 import tempfile
 import time
@@ -20,6 +21,7 @@ except ImportError:
 from eyecursor import tracker as tracker_module
 from eyecursor.tracker import (
     ADAPTER_ID,
+    FEATURE_COUNT,
     FaceTracker,
     eye_openness,
     iris_features,
@@ -75,7 +77,7 @@ class NumericTrackerTests(unittest.TestCase):
             starting_head_position=np.zeros((1, 2)), starting_size=np.ones((1, 2))
         )
         rng = np.random.default_rng(4)
-        self.features = rng.uniform(0, 1, (150, 10))
+        self.features = rng.uniform(0, 1, (150, FEATURE_COUNT))
         self.labels = self.features[:, :2] * [1000, 800]
 
     def test_reduced_accuracy_is_accepted_and_flagged(self):
@@ -86,20 +88,30 @@ class NumericTrackerTests(unittest.TestCase):
         self.assertEqual(self.tracker.uncertainty, quality['p95_error_px'])
         self.assertFalse(self.tracker.validate([(10, 10)] * 80)['reduced_accuracy'])
 
-    def test_calibration_recovers_gaze_without_centre_bias(self):
-        """Five-point calibration with real eye geometry: per-eye iris axes point to the nose."""
-        from eyecursor.calibration import CHECK_POINTS, CalibrationSession
+    def calibrate(self, head_terms=True):
+        """Simulated calibration with real eye and head geometry; returns (session, features).
+
+        Gaze is the eyes within the head plus where the head points plus where it is. Per-eye
+        iris axes point to the nose. On the grid the head does a fifth of each gaze shift, in
+        the head step it turns while the eyes stay on the centre, and in validation it faces
+        straight ahead, so the eyes do all the work there.
+        """
+        from eyecursor.calibration import HEAD_STEP, TRAINING, CalibrationSession
         from eyecursor.filters import PointSmoother
 
         width, height = 1536, 960
+        span = np.array([0.5, 0.32])  # radians of gaze across the screen at about 60 cm
         rng = np.random.default_rng(7)
 
-        def features(x, y, noise):
-            u, v = x / width - 0.5, y / height - 0.5
-            openness = 0.19 + 0.04 * v
-            clean = [0.2 * u, 0.1 * v, -0.2 * u, -0.1 * v, 0, 0, 1, 1, openness, openness]
-            spread = [noise] * 4 + [0.004] * 4 + [0.01] * 2
-            return np.asarray(clean, dtype=float) + rng.normal(0, spread)
+        def features(x, y, head=(0.0, 0.0, 0.0, 0.0), noise=True):
+            gaze = (np.array([x / width, y / height]) - 0.5) * span
+            eye = gaze - np.array(head[:2]) - np.array(head[2:])
+            openness = 0.19 + 0.12 * eye[1]
+            clean = [0.4 * eye[0], 0.3 * eye[1], -0.4 * eye[0], -0.3 * eye[1]]
+            clean += [head[2], head[3], 1, 1, openness, openness, *head]
+            spread = [0.003] * 4 + [0.001] * 4 + [0.005] * 2 + [0.01] * 2 + [0.001] * 2
+            sample = np.asarray(clean, dtype=float)
+            return sample + rng.normal(0, spread) if noise else sample
 
         session = CalibrationSession(
             width, height, smoother=PointSmoother(4.0, 0.5, width, height, asymmetric=False)
@@ -112,22 +124,48 @@ class NumericTrackerTests(unittest.TestCase):
                 previous, index, started = target, session.index, now
             target = session.point
             gaze = previous if now - started < 0.25 else target
-            sample = features(*gaze, noise=0.005)
+            angle = (np.array([gaze[0] / width, gaze[1] / height]) - 0.5) * span
+            if session.index < HEAD_STEP:
+                head = (0.2 * angle[0], 0.2 * angle[1], 0.0, 0.0)
+            elif session.index == HEAD_STEP:
+                head = (0.08 * math.sin(now * 2.5), 0.06 * math.sin(now * 1.9), 0.0, 0.0)
+            else:
+                head = (0.0, 0.0, 0.0, 0.0)
+            sample = features(*gaze, head=head)
             prediction = self.tracker.predict(sample)
             if session.collect(sample, prediction, now) == 'fit':
+                if not head_terms:
+                    for row in session.features:
+                        row[10:] = 0.0
                 self.tracker.fit(session.features, session.labels)
+        self.assertEqual(session.index, TRAINING + 4)
+        return session, features
+
+    def test_calibration_learns_how_the_head_moves_the_gaze(self):
+        from eyecursor.calibration import CHECK_POINTS
+
+        session, features = self.calibrate()
         quality = self.tracker.validate(session.errors)
         self.assertLess(quality['p95_error_px'], 100)
-        ridge = self.tracker.model.steps[1][1]
-        self.assertTrue(np.all(ridge.coef_[:, 4:8] == 0))
+        coef = self.tracker.model.coef
+        self.assertTrue(np.all(coef[:, 4:8] == 0))
+        np.testing.assert_array_equal(coef[:, 10], coef[:, 12])  # yaw and position share one
+        np.testing.assert_array_equal(coef[:, 11], coef[:, 13])
         for x, y in CHECK_POINTS:
-            point = (x * width, y * height)
-            bias = np.linalg.norm(self.tracker.predict(features(*point, noise=0)) - point)
-            self.assertLess(bias, 60)
+            point = np.array([x * 1536, y * 960])
+            for head in ((0, 0, 0, 0), (0.1, 0, 0, 0), (0, -0.08, 0, 0), (0.05, 0.05, 0.02, 0)):
+                with self.subTest(point=point.tolist(), head=head):
+                    predicted = self.tracker.predict(features(*point, head=head, noise=False))
+                    self.assertLess(np.linalg.norm(predicted - point), 60)
+
+    def test_without_head_terms_the_same_calibration_fails(self):
+        """Guards the test above: eyes alone overshoot when the head stops helping."""
+        session, _ = self.calibrate(head_terms=False)
+        self.assertGreater(np.percentile(np.linalg.norm(session.errors, axis=1), 95), 100)
 
     def test_fit_and_numeric_profile_roundtrip(self):
         self.tracker.fit(self.features, self.labels)
-        sample = np.array([0.2, 0.4] + [0.5] * 8)
+        sample = np.array([0.2, 0.4] + [0.5] * (FEATURE_COUNT - 2))
         expected = self.tracker.predict(sample)
         quality = self.tracker.validate([(10, 10)] * 80)
         with tempfile.TemporaryDirectory() as directory:
@@ -348,7 +386,7 @@ class FreshFaceFeaturesTests(unittest.TestCase):
     def setUp(self):
         self.points = IrisTests().points()
         self.mesh = SimpleNamespace(
-            landmark=[SimpleNamespace(x=x / 100, y=y / 100) for x, y in self.points]
+            landmark=[SimpleNamespace(x=x / 100, y=y / 100, z=0.0) for x, y in self.points]
         )
         self.result = SimpleNamespace(multi_face_landmarks=[self.mesh])
         self.tracker = object.__new__(FaceTracker)
@@ -359,12 +397,17 @@ class FreshFaceFeaturesTests(unittest.TestCase):
             starting_size=np.zeros((1, 2)),
             starting_head_position=np.zeros((1, 2)),
         )
+        self.tracker.head_pose = Mock()
+        self.tracker.head_pose.update.return_value = (0.1, -0.2, 0.01, 0.02)
         self.frame = np.full((100, 100, 3), [5, 10, 20], dtype='uint8')
 
     def test_rgb_is_converted_once_and_iris_height_is_preserved(self):
         features, blink = self.tracker.features(self.frame)
         self.assertFalse(blink)
-        self.assertEqual(features.shape, (10,))
+        self.assertEqual(features.shape, (FEATURE_COUNT,))
+        np.testing.assert_allclose(features[10:], [0.1, -0.2, 0.01, 0.02])
+        points, width, height = self.tracker.head_pose.update.call_args.args
+        self.assertEqual((points.shape, width, height), ((478, 3), 100, 100))
         rgb = self.tracker.gestures.finder.find.call_args.args[0]
         np.testing.assert_array_equal(rgb[0, 0], [20, 10, 5])
         self.assertAlmostEqual(features[1], 0.05)
@@ -378,6 +421,10 @@ class FreshFaceFeaturesTests(unittest.TestCase):
         self.tracker.gestures.finder.find.return_value = SimpleNamespace(multi_face_landmarks=None)
         self.assertEqual(self.tracker.features(self.frame), (None, False))
         self.assertIsNone(self.tracker.gestures.face.landmarks)
+
+    def test_no_features_until_the_head_pose_is_known(self):
+        self.tracker.head_pose.update.return_value = None
+        self.assertEqual(self.tracker.features(self.frame), (None, False))
 
     def test_head_scales_are_not_transformed_as_contour_points(self):
         features, _ = self.tracker.features(self.frame)

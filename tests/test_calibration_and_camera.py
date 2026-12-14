@@ -18,7 +18,14 @@ from unittest.mock import Mock, patch
 
 from eyecursor import camera as camera_module
 from eyecursor.calibration import (
+    HEAD_BLOCK,
+    HEAD_MESSAGE,
     HEAD_MOTION_LIMIT,
+    HEAD_SAMPLES,
+    HEAD_SECONDS,
+    HEAD_STEP,
+    TOTAL,
+    TRAINING,
     CalibrationSession,
     calibration_advice,
     profile_path,
@@ -94,8 +101,10 @@ class CalibrationTests(unittest.TestCase):
             event = session.collect([1, 2], session.point, now)
             if event:
                 events.append(event)
-        self.assertEqual(session.index, 13)
-        self.assertEqual(len(session.features), 36)  # 4 block means per training point
+        self.assertEqual(session.index, TOTAL)
+        # 4 block means per grid point, then the head step's shorter blocks.
+        self.assertGreaterEqual(len(session.head_rows), HEAD_SAMPLES // HEAD_BLOCK)
+        self.assertEqual(len(session.features), 36 + len(session.head_rows))
         self.assertEqual(len(session.errors), 80)
         self.assertEqual(events.count('fit'), 1)
         self.assertEqual(events.count('validate'), 1)
@@ -359,10 +368,10 @@ class CalibrationStatisticsTests(unittest.TestCase):
 
     def test_validation_scores_gaze_through_the_live_smoother(self):
         session = CalibrationSession(1000, 800, smoother=PointSmoother(4.0, 0.5, 1000, 800))
-        session.index, now = 9, 10.0
+        session.index, now = TRAINING, 10.0
         target = session.point
         jitter = [(40.0, -40.0), (-40.0, 40.0)]
-        while session.index == 9:
+        while session.index == TRAINING:
             now += 0.1
             dx, dy = jitter[int(now * 10) % 2]
             session.collect([0.0] * 10, (target[0] + dx, target[1] + dy), now)
@@ -411,6 +420,28 @@ class CalibrationStatisticsTests(unittest.TestCase):
         self.assertGreater((session.index, session.count), progress)
         self.assertIsNone(session.hint)
         self.assertEqual(session.progress().message, 'Look comfortably toward the marker')
+
+    def test_head_step_samples_a_turning_head_at_the_centre(self):
+        session = CalibrationSession(1000, 800)
+        session.index, now = HEAD_STEP, 10.0
+        self.assertEqual(session.point, (500.0, 400.0))
+        self.assertEqual(session.progress().message, HEAD_MESSAGE)
+        session.reference = [0.0, 0.0, 1.0, 1.0]  # the grid's head position
+        event = None
+        while event is None:
+            now += 1 / 15
+            turned = math.sin(now * 3) * 0.1  # far outside the head box
+            event = session.collect([0.0] * 4 + [turned, 0.0, 1.0, 1.0] + [0.3] * 6, None, now)
+        self.assertEqual(event, 'fit')
+        self.assertGreaterEqual(now - 10.0, HEAD_SECONDS)
+        self.assertEqual(session.out_of_box, 0)
+        self.assertEqual(session._heads, [])  # intended movement is not head motion
+        self.assertTrue(session.labels and set(session.labels) == {(500.0, 400.0)})
+        self.assertEqual(len(session.features), len(session.head_rows))
+        report = session.report()
+        self.assertEqual(report['training'], [])
+        self.assertEqual(report['head_step']['n'], len(session.head_rows))
+        self.assertGreater(report['head_step']['range'][4], 0.1)
 
     def test_slow_head_drift_is_reported(self):
         session = CalibrationSession(1000, 800)

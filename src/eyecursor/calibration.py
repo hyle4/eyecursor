@@ -34,9 +34,16 @@ TRAIN_POINTS = (
     (0.15, 0.85),
     (0.15, 0.5),
 )
+# After the grid, the head step: eyes stay on the centre marker while the head turns a little.
+# Turning the head moves the eyes within it, so these samples teach the model how much head
+# rotation and position move the gaze; without them it attributes the turn to the eyes.
+HEAD_POINT = (0.5, 0.5)
+HEAD_STEP = len(TRAIN_POINTS)
+LOOK_MESSAGE = 'Look comfortably toward the marker'
+HEAD_MESSAGE = 'Keep looking at the dot and slowly turn your head a little: left, right, up, down'
 # Held out, between grid markers and near each edge, so validation covers the edges too.
 CHECK_POINTS = ((0.33, 0.15), (0.85, 0.33), (0.67, 0.85), (0.15, 0.67))
-TRAINING = len(TRAIN_POINTS)
+TRAINING = HEAD_STEP + 1
 TOTAL = TRAINING + len(CHECK_POINTS)
 
 
@@ -49,7 +56,7 @@ class CalibrationProgress:
     completed: int
     total: int = TOTAL
     samples: int = 0
-    message: str = 'Look comfortably toward the marker'
+    message: str = LOOK_MESSAGE
 
 
 # Seconds to wait after a marker moves before sampling: saccade latency (about 0.2 s) plus up to
@@ -63,6 +70,11 @@ CHECK_SAMPLES = 20
 # Training samples are averaged in blocks so per-frame landmark noise does not shrink the fitted
 # mapping toward the screen centre (regression dilution).
 BLOCK = 5
+# The head step lasts at least this long and this many frames; its samples are averaged in
+# shorter blocks because the head keeps moving.
+HEAD_SECONDS = 5.0
+HEAD_SAMPLES = 40
+HEAD_BLOCK = 3
 # Head offset (as a fraction of the frame) that counts as moving the head during calibration:
 # frame-to-frame spread, or drift between the first and last markers.
 HEAD_MOTION_LIMIT = 0.03
@@ -115,7 +127,7 @@ def calibration_advice(
 
 
 class CalibrationSession:
-    """Thirteen markers: a nine-point training grid, then four held-out validation points.
+    """A nine-point training grid, the head step, then four held-out validation points.
 
     Training samples are filtered for outliers and block-averaged per point. Validation
     measures the gaze the way Sonar receives it: through ``smoother`` when one is given.
@@ -147,10 +159,12 @@ class CalibrationSession:
         self._reference_samples: list[Any] = []
         self.hint: str | None = None
         self.out_of_box = 0
+        self.head_rows: list[Any] = []
+        self._head_started: float | None = None
 
     @property
     def point(self) -> tuple[float, float]:
-        points = TRAIN_POINTS + CHECK_POINTS
+        points = (*TRAIN_POINTS, HEAD_POINT, *CHECK_POINTS)
         x, y = points[min(self.index, len(points) - 1)]
         return (
             max(60, min(self.width - 60, x * self.width)),
@@ -167,7 +181,7 @@ class CalibrationSession:
             or (
                 'Paused · Space to resume'
                 if self.paused
-                else self.hint or 'Look comfortably toward the marker'
+                else self.hint or (HEAD_MESSAGE if self.index == HEAD_STEP else LOOK_MESSAGE)
             ),
         )
 
@@ -209,14 +223,16 @@ class CalibrationSession:
                 'n': len(data),
             }
 
+        grid = len(self.features) - len(self.head_rows)
+        grid_features, grid_labels = self.features[:grid], self.labels[:grid]
         training = [
             {
                 'point': [round(v) for v in label],
                 **summary(
-                    [f for f, lab in zip(self.features, self.labels, strict=True) if lab == label]
+                    [f for f, lab in zip(grid_features, grid_labels, strict=True) if lab == label]
                 ),
             }
-            for label in dict.fromkeys(self.labels)
+            for label in dict.fromkeys(grid_labels)
         ]
         checks = []
         for index, (x, y) in enumerate(CHECK_POINTS):
@@ -248,6 +264,12 @@ class CalibrationSession:
             'lost': self.lost,
             'head_motion_std': summary(self._heads).get('std'),
             'training': training,
+            'head_step': {
+                **summary(self.head_rows),
+                'range': np.round(np.ptp(np.asarray(self.head_rows), axis=0), 4).tolist()
+                if self.head_rows
+                else [],
+            },
             'checks': checks,
         }
 
@@ -311,6 +333,8 @@ class CalibrationSession:
             return None
         if self.settle_until is None:
             self._settle(now)
+        if self.index == HEAD_STEP:
+            return self._collect_head_step(features, now)
         if len(features) >= 6:
             self._heads.append((float(features[4]), float(features[5])))
         if not self._inside_head_box(features):
@@ -345,6 +369,33 @@ class CalibrationSession:
             self.features.extend(blocks)
             self.labels.extend([self.point] * len(blocks))
             self._point_samples = []
+        return self._advance(now)
+
+    def _collect_head_step(self, features: Any, now: float) -> str | None:
+        """Samples while the head turns; the head box does not apply here."""
+        self.hint = None
+        if self.settle_until is not None and now < self.settle_until:
+            return None
+        if self._head_started is None:
+            self._head_started = now
+        self._point_samples.append(features.copy())
+        self.count += 1
+        if self.count < HEAD_SAMPLES or now - self._head_started < HEAD_SECONDS:
+            return None
+        import numpy as np
+
+        samples = np.asarray(self._point_samples, dtype=float)
+        rows = [
+            samples[i : i + HEAD_BLOCK].mean(axis=0)
+            for i in range(0, len(samples) - HEAD_BLOCK + 1, HEAD_BLOCK)
+        ]
+        self.head_rows.extend(rows)
+        self.features.extend(rows)
+        self.labels.extend([self.point] * len(rows))
+        self._point_samples = []
+        return self._advance(now)
+
+    def _advance(self, now: float) -> str:
         self.index += 1
         self.count = 0
         self.point_started = now

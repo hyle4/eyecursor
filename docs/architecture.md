@@ -13,7 +13,7 @@ flowchart LR
     end
     subgraph Worker["Tracking worker (subprocess)"]
         Cam["camera.py\none-frame buffer"]
-        Track["tracker.py\nMediaPipe + EyeGestures\nfeatures"]
+        Track["tracker.py, head_pose.py\nMediaPipe + EyeGestures\nfeatures"]
         Model["ridge model\nfilters.py"]
     end
     subgraph Helper["Desktop helper (system Python)"]

@@ -87,6 +87,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepted with reduced accuracy and a desktop notification, instead of being
   rejected; previews may land on a neighbour, which Tab corrects. Calibration
   advice now also detects slow head drift.
+- Gaze follows head turns. Sonar measures where the head points and where it
+  is from rigid face-mesh points fitted to the user's own face shape, and a
+  five-second calibration step, in which the head turns while the eyes stay on
+  the centre marker, teaches the model how much they move the gaze. Before,
+  natural head turns during calibration and use were mistaken for eye
+  movements, which put validation markers 130-280 px off. Earlier calibration
+  profiles no longer apply.
 - Calibration keeps every sample from one head pose. Real calibrations showed
   that a head shift of 1% of the camera image moved gaze by about 20 px, so
   frames taken after the head leaves a small box around its starting position

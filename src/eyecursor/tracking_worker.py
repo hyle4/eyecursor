@@ -203,9 +203,10 @@ def write_report(session: CalibrationSession, tracker: Any) -> None:
     if not destination:
         return
     report = session.report()
-    steps = getattr(tracker.model, 'steps', None)
-    if steps is not None:
-        report['coef'] = [[round(float(v), 3) for v in row] for row in steps[1][1].coef_]
+    coef = getattr(tracker.model, 'coef', None)
+    if coef is not None:
+        # Per standardised unit: the iris and lids by their spread, the head per 0.05 rad.
+        report['coef'] = [[round(float(v), 3) for v in row] for row in coef]
     try:
         with open(destination, 'a', encoding='utf-8') as stream:
             stream.write(json.dumps(report) + '\n')
