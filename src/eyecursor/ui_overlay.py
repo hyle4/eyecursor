@@ -1,10 +1,14 @@
 """Small, resizable settings window; ordinary reading has no persistent sidebar."""
 
+from typing import Any, Protocol
+
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -16,7 +20,15 @@ from PySide6.QtWidgets import (
 )
 
 
+class SettingsSource(Protocol):
+    """Read access to settings; ``ConfigManager`` and plain dicts both satisfy it."""
+
+    def get(self, key: str, default: Any = None, /) -> Any: ...
+
+
 class SettingsOverlay(QWidget):
+    """Settings window with the status line, start/pause controls and comfort sliders."""
+
     start_requested = Signal()
     camera_check_requested = Signal()
     setting_changed = Signal(str, object)
@@ -24,9 +36,9 @@ class SettingsOverlay(QWidget):
     recalibrate_requested = Signal()
     close_requested = Signal()
 
-    def __init__(self, config=None, sensor_manager=None):
+    def __init__(self, config: SettingsSource | None = None) -> None:
         super().__init__()
-        self.config = config or {}
+        self.config: SettingsSource = {} if config is None else config
         self.setWindowTitle('Eyecursor · Comfort and controls')
         self.setMinimumSize(410, 360)
         self.resize(460, 610)
@@ -39,12 +51,10 @@ class SettingsOverlay(QWidget):
         self.status.setWordWrap(True)
         self.status.setAccessibleName('Selection status')
         outer.addWidget(self.status)
-        instructions = QLabel(
-            f'Look near a control. Hold {self.config.get("trigger_key", "F8")} to preview. Release to activate.\n'
-            'While held: Tab chooses neighbors, ↑ / ↓ scroll, Escape cancels.'
-        )
-        instructions.setWordWrap(True)
-        outer.addWidget(instructions)
+        self.instructions = QLabel()
+        self.instructions.setWordWrap(True)
+        self.set_trigger_key(str(self.config.get('trigger_key', 'F8')))
+        outer.addWidget(self.instructions)
         self.start_button = QPushButton('Start Sonar')
         self.start_button.setObjectName('startSonar')
         self.start_button.setToolTip(
@@ -78,12 +88,12 @@ class SettingsOverlay(QWidget):
         outer.addLayout(actions)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
         content = QWidget()
         form = QFormLayout(content)
-        form.setRowWrapPolicy(QFormLayout.WrapAllRows)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         form.setVerticalSpacing(12)
-        self.sliders = {}
+        self.sliders: dict[str, QSlider] = {}
         for key, title, low, high, suffix in (
             ('acquisition_ms', 'Selection settling time', 80, 600, ' ms'),
             ('acquisition_radius', 'Minimum target reach', 48, 160, ' px'),
@@ -91,14 +101,21 @@ class SettingsOverlay(QWidget):
             ('smoothing_min_cutoff', 'Gaze response', 1, 120, ''),
         ):
             label = QLabel()
-            slider = QSlider(Qt.Horizontal)
+            slider = QSlider(Qt.Orientation.Horizontal)
             slider.setRange(low, high)
             slider.setMinimumHeight(32)
             scale = 10 if key == 'smoothing_min_cutoff' else 1
             slider.setValue(round(self.config.get(key, 4 if scale == 10 else low) * scale))
             slider.setAccessibleName(title)
 
-            def changed(value, k=key, text=title, unit=suffix, widget=label, factor=scale):
+            def changed(
+                value: int,
+                k: str = key,
+                text: str = title,
+                unit: str = suffix,
+                widget: QLabel = label,
+                factor: int = scale,
+            ) -> None:
                 amount = value / factor if factor != 1 else value
                 widget.setText(f'{text}: {amount:g}{unit}')
                 self.setting_changed.emit(k, amount)
@@ -151,7 +168,14 @@ class SettingsOverlay(QWidget):
         outer.addWidget(close)
         self.apply_theme()
 
-    def apply_theme(self):
+    def set_trigger_key(self, name: str) -> None:
+        """Rebuild the instruction text for the configured trigger key."""
+        self.instructions.setText(
+            f'Look near a control. Hold {name} to preview. Release to activate.\n'
+            'While held: Tab chooses neighbors, ↑ / ↓ scroll, Escape cancels.'
+        )
+
+    def apply_theme(self) -> None:
         theme = self.config.get('theme', 'system')
         dark = theme == 'dark' or (
             theme == 'system' and self.palette().window().color().lightness() < 128
@@ -170,14 +194,18 @@ class SettingsOverlay(QWidget):
             QPushButton {{ background: {surface}; color: {text}; padding: 11px 14px;
                           border: 1px solid {muted}; border-radius: 6px; min-height: 20px; }}
             QPushButton:focus, QComboBox:focus {{ border: 2px solid {accent}; }}
-            QPushButton#startSonar {{ background: {accent}; color: {background}; font-weight: 600; }}
-            QSlider:focus, QCheckBox:focus, QSpinBox:focus {{ border: 2px solid {accent}; border-radius: 4px; }}
+            QPushButton#startSonar {{ background: {accent}; color: {background};
+                                     font-weight: 600; }}
+            QSlider:focus, QCheckBox:focus, QSpinBox:focus {{
+                border: 2px solid {accent}; border-radius: 4px; }}
             QCheckBox {{ color: {text}; spacing: 8px; font-size: 14px; min-height: 28px; }}
             QComboBox {{ padding: 8px; background: {surface}; color: {text}; }}
-            QSlider::groove:horizontal {{ height: 5px; background: {surface}; border-radius: 2px; }}
-            QSlider::handle:horizontal {{ background: {accent}; width: 20px; margin: -8px 0; border-radius: 5px; }}
+            QSlider::groove:horizontal {{ height: 5px; background: {surface};
+                                         border-radius: 2px; }}
+            QSlider::handle:horizontal {{ background: {accent}; width: 20px; margin: -8px 0;
+                                         border-radius: 5px; }}
         """)
 
-    def closeEvent(self, event):
+    def closeEvent(self, event: QCloseEvent) -> None:
         self.hide()
         event.ignore()
