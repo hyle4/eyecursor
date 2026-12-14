@@ -487,6 +487,18 @@ class Controller(QObject):
         self.calibration.close_ui()
         self.settings.hide()
         self.presenter.set_start_label('Start Sonar')
+        if quality.get('reduced_accuracy'):
+            error = _number(quality.get('p95_error_px'))
+            text = (
+                f'Calibrated with reduced accuracy ({error:.0f} px): previews may land on a '
+                'neighbour; Tab moves to the right one. Calibrate again for better accuracy.'
+            )
+            self.set_status(text)
+            self.status_notice = (text, time.monotonic() + NOTICE_SECONDS)
+            # The settings window has just closed, so also show a desktop notification.
+            show = getattr(self.tray, 'showMessage', None)
+            if callable(show):
+                show('Eyecursor Sonar', text)
 
     def on_camera_status(self, state: str, message: str) -> None:
         self.camera_problem = state in ('blank', 'unavailable')

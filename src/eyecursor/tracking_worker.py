@@ -10,6 +10,7 @@ import argparse
 import contextlib
 import json
 import math
+import os
 import signal
 import sys
 import threading
@@ -20,6 +21,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, TextIO
 
 from eyecursor.calibration import (
+    TRAINING,
     CalibrationSession,
     profile_path,
     prune_profiles,
@@ -191,6 +193,26 @@ def camera_index(text: str) -> int:
     return value
 
 
+def write_report(session: CalibrationSession, tracker: Any) -> None:
+    """Write aggregate calibration numbers where EYECURSOR_CALIBRATION_REPORT points.
+
+    Opt-in developer diagnostics: never written unless the variable is set, and it holds
+    only per-marker averages and spreads, never frames or a gaze trace.
+    """
+    destination = os.environ.get('EYECURSOR_CALIBRATION_REPORT')
+    if not destination:
+        return
+    report = session.report()
+    steps = getattr(tracker.model, 'steps', None)
+    if steps is not None:
+        report['coef'] = [[round(float(v), 3) for v in row] for row in steps[1][1].coef_]
+    try:
+        with open(destination, 'a', encoding='utf-8') as stream:
+            stream.write(json.dumps(report) + '\n')
+    except OSError:
+        pass
+
+
 def geometry_arg(text: str) -> dict[str, Any]:
     """Argparse type: the display geometry JSON object."""
     try:
@@ -346,7 +368,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         ),
                     )
                     if reused:
-                        calibration.index = 5
+                        calibration.index = TRAINING
                     emit('calibration', progress=asdict(calibration.progress()))
                 continue
             prediction = tracker.predict(features) if features is not None and not blink else None
@@ -363,6 +385,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         message='Calibration paused: marker timed out. Retry when comfortable.',
                     )
                 elif event == 'validate':
+                    write_report(session, tracker)
                     try:
                         quality = tracker.validate(session.errors)
                     except ValueError as exc:

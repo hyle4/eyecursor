@@ -197,6 +197,16 @@ class GuiIntegrationTests(unittest.TestCase):
         core.args.demo = True
         core.demo = demo
 
+    def test_reduced_accuracy_calibration_says_so(self):
+        core = self.controller
+        with patch.object(core, 'set_status') as status:
+            core.on_calibrated({'p95_error_px': 190.0, 'reduced_accuracy': True})
+        self.assertTrue(core.calibrated)
+        self.assertIn('reduced accuracy (190 px)', status.call_args[0][0])
+        with patch.object(core, 'set_status') as status:
+            core.on_calibrated({'p95_error_px': 90.0, 'reduced_accuracy': False})
+        status.assert_not_called()
+
     def test_camera_check_does_not_request_activation(self):
         core = self.controller
         original_demo = core.args.demo

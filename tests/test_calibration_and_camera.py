@@ -94,8 +94,8 @@ class CalibrationTests(unittest.TestCase):
             event = session.collect([1, 2], session.point, now)
             if event:
                 events.append(event)
-        self.assertEqual(session.index, 9)
-        self.assertEqual(len(session.features), 30)  # 6 block means per training point
+        self.assertEqual(session.index, 13)
+        self.assertEqual(len(session.features), 36)  # 4 block means per training point
         self.assertEqual(len(session.errors), 80)
         self.assertEqual(events.count('fit'), 1)
         self.assertEqual(events.count('validate'), 1)
@@ -359,10 +359,10 @@ class CalibrationStatisticsTests(unittest.TestCase):
 
     def test_validation_scores_gaze_through_the_live_smoother(self):
         session = CalibrationSession(1000, 800, smoother=PointSmoother(4.0, 0.5, 1000, 800))
-        session.index, now = 5, 10.0
+        session.index, now = 9, 10.0
         target = session.point
         jitter = [(40.0, -40.0), (-40.0, 40.0)]
-        while session.index == 5:
+        while session.index == 9:
             now += 0.1
             dx, dy = jitter[int(now * 10) % 2]
             session.collect([0.0] * 10, (target[0] + dx, target[1] + dy), now)
@@ -384,6 +384,13 @@ class CalibrationStatisticsTests(unittest.TestCase):
             calibration_advice(fps=30, brightness=30, lost_fraction=0.0, head_motion=0.0),
         )
         self.assertNotIn('lighting', ok)
+
+    def test_slow_head_drift_is_reported(self):
+        session = CalibrationSession(1000, 800)
+        for i in range(100):
+            features = [0.0] * 4 + [0.0, i * 0.0008] + [1.0, 1.0, 0.3, 0.3]
+            session.collect(features, None, 10 + i / 30)
+        self.assertIn('keep your head still', session.advice(brightness=120).lower())
 
     def test_session_advice_measures_frame_rate_and_losses(self):
         session = CalibrationSession(1000, 800)

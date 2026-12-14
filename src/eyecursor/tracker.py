@@ -33,9 +33,12 @@ RIDGE_ALPHA = 0.1
 CLOCK_SKEW = 300  # seconds a profile's timestamp may lead this clock
 
 
-# Sonar searches at most this far from the gaze point (sonar.py), so a calibration whose
-# 95th-percentile error is larger would miss the control being looked at.
+# Sonar searches at most this far from the gaze point (sonar.py). A calibration whose
+# 95th-percentile error is within it is accurate; up to REDUCED_LIMIT_PX it is accepted with
+# reduced accuracy (previews sometimes land on a neighbour, which Tab or Escape corrects, and
+# nothing activates without a release); beyond that it is rejected.
 VALIDATION_LIMIT_PX = 160.0
+REDUCED_LIMIT_PX = 240.0
 
 
 def iris_features(landmarks: Any) -> list[float] | None:
@@ -245,15 +248,16 @@ class FaceTracker:
         if len(distances) < 80 or not self.np.isfinite(distances).all():
             raise ValueError('Not enough valid validation samples')
         error = float(self.np.percentile(distances, 95))
-        if error > VALIDATION_LIMIT_PX:
+        if error > REDUCED_LIMIT_PX:
             self.model = None
             raise ValueError(
                 f'Calibration was not accurate enough: gaze was off by up to {error:.0f} px '
-                f'(Sonar needs {VALIDATION_LIMIT_PX:.0f} px or less)'
+                f'(Sonar needs {REDUCED_LIMIT_PX:.0f} px or less)'
             )
         self.uncertainty = max(48.0, error)
         return {
             'p95_error_px': error,
+            'reduced_accuracy': error > VALIDATION_LIMIT_PX,
             'mean_error_px': float(distances.mean()),
             'validation_samples': len(distances),
         }

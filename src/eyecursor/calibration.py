@@ -20,8 +20,24 @@ from eyecursor import paths
 PROFILE_MAX_AGE = 7 * 86400
 PROFILE_NAME = re.compile(r'[0-9a-f]{24}\.(json|invalid)')
 
-TRAIN_POINTS = ((0.5, 0.5), (0.15, 0.15), (0.85, 0.15), (0.85, 0.85), (0.15, 0.85))
-CHECK_POINTS = ((0.5, 0.15), (0.85, 0.5), (0.5, 0.85), (0.15, 0.5))
+# A 3 x 3 grid, visited centre first then around the edge. Five corner-and-centre markers
+# cannot determine a six-feature gaze model: real iris features couple the axes (where the
+# iris sits horizontally depends on whether you look up or down).
+TRAIN_POINTS = (
+    (0.5, 0.5),
+    (0.15, 0.15),
+    (0.5, 0.15),
+    (0.85, 0.15),
+    (0.85, 0.5),
+    (0.85, 0.85),
+    (0.5, 0.85),
+    (0.15, 0.85),
+    (0.15, 0.5),
+)
+# Held out, between grid markers and near each edge, so validation covers the edges too.
+CHECK_POINTS = ((0.33, 0.15), (0.85, 0.33), (0.67, 0.85), (0.15, 0.67))
+TRAINING = len(TRAIN_POINTS)
+TOTAL = TRAINING + len(CHECK_POINTS)
 
 
 @dataclass
@@ -31,7 +47,7 @@ class CalibrationProgress:
     phase: str
     point: tuple[float, float]
     completed: int
-    total: int = 9
+    total: int = TOTAL
     samples: int = 0
     message: str = 'Look comfortably toward the marker'
 
@@ -41,13 +57,16 @@ class CalibrationProgress:
 SETTLE_SECONDS = 0.6
 # After a blink the lids and iris landmarks need a moment to stabilise again.
 BLINK_SETTLE_SECONDS = 0.25
-TRAIN_SAMPLES = 30
+# Fewer frames per marker keep calibration short, which limits head drift (the larger error).
+TRAIN_SAMPLES = 20
 CHECK_SAMPLES = 20
 # Training samples are averaged in blocks so per-frame landmark noise does not shrink the fitted
 # mapping toward the screen centre (regression dilution).
 BLOCK = 5
-# Head offset (as a fraction of the frame) that counts as moving the head during calibration.
+# Head offset (as a fraction of the frame) that counts as moving the head during calibration:
+# frame-to-frame spread, or drift between the first and last markers.
 HEAD_MOTION_LIMIT = 0.03
+HEAD_DRIFT_LIMIT = 0.04
 
 
 def robust_blocks(samples: list[Any], block: int = BLOCK) -> list[Any]:
@@ -89,7 +108,7 @@ def calibration_advice(
 
 
 class CalibrationSession:
-    """Nine-point sequence: five training points, then four held-out validation points.
+    """Thirteen markers: a nine-point training grid, then four held-out validation points.
 
     Training samples are filtered for outliers and block-averaged per point. Validation
     measures the gaze the way Sonar receives it: through ``smoother`` when one is given.
@@ -114,6 +133,9 @@ class CalibrationSession:
         self.first_frame: float | None = None
         self.last_frame: float | None = None
         self._heads: list[tuple[float, float]] = []
+        self.raw_errors: list[tuple[float, float]] = []
+        self.check_features: list[Any] = []
+        self.check_times: list[float] = []
 
     @property
     def point(self) -> tuple[float, float]:
@@ -126,7 +148,7 @@ class CalibrationSession:
 
     def progress(self, message: str | None = None) -> CalibrationProgress:
         return CalibrationProgress(
-            'Validating' if self.index >= 5 else 'Calibrating',
+            'Validating' if self.index >= TRAINING else 'Calibrating',
             self.point,
             self.index,
             samples=self.count,
@@ -144,13 +166,75 @@ class CalibrationSession:
         if len(self._heads) > 1:
             import numpy as np
 
-            motion = float(np.asarray(self._heads).std(axis=0).max())
+            heads = np.asarray(self._heads)
+            motion = float(heads.std(axis=0).max())
+            # Slow drift (leaning or sinking) matters even when the spread stays small.
+            edge = max(1, len(heads) // 10)
+            drift = float(np.abs(heads[-edge:].mean(axis=0) - heads[:edge].mean(axis=0)).max())
+            if drift > HEAD_DRIFT_LIMIT:
+                motion = max(motion, HEAD_MOTION_LIMIT * 2)
         return calibration_advice(
             fps=fps,
             brightness=brightness,
             lost_fraction=self.lost / self.frames if self.frames else 0.0,
             head_motion=motion,
         )
+
+    def report(self) -> dict[str, Any]:
+        """Aggregate numbers describing this session, for an opt-in diagnostic report."""
+        import numpy as np
+
+        def summary(values: list[Any]) -> dict[str, Any]:
+            data = np.asarray(values, dtype=float)
+            if data.size == 0:
+                return {}
+            return {
+                'mean': np.round(data.mean(axis=0), 4).tolist(),
+                'std': np.round(data.std(axis=0), 4).tolist(),
+                'n': len(data),
+            }
+
+        training = [
+            {
+                'point': [round(v) for v in label],
+                **summary(
+                    [f for f, lab in zip(self.features, self.labels, strict=True) if lab == label]
+                ),
+            }
+            for label in dict.fromkeys(self.labels)
+        ]
+        checks = []
+        for index, (x, y) in enumerate(CHECK_POINTS):
+            point = (
+                max(60, min(self.width - 60, x * self.width)),
+                max(130, min(self.height - 100, y * self.height)),
+            )
+            window = slice(index * CHECK_SAMPLES, (index + 1) * CHECK_SAMPLES)
+            checks.append(
+                {
+                    'point': [round(v) for v in point],
+                    'features': summary(self.check_features[window]),
+                    'smoothed_error': summary(self.errors[window]),
+                    'raw_error': summary(self.raw_errors[window]),
+                    # Seconds and pixel offsets from the marker, for filter evaluation.
+                    'trace': [
+                        [round(t - self.check_times[window][0], 3), round(dx, 1), round(dy, 1)]
+                        for t, (dx, dy) in zip(
+                            self.check_times[window], self.raw_errors[window], strict=True
+                        )
+                    ],
+                }
+            )
+        elapsed = (self.last_frame or 0) - (self.first_frame or 0)
+        return {
+            'screen': [self.width, self.height],
+            'fps': round((self.frames - 1) / elapsed, 1) if self.frames > 1 and elapsed else 0,
+            'frames': self.frames,
+            'lost': self.lost,
+            'head_motion_std': summary(self._heads).get('std'),
+            'training': training,
+            'checks': checks,
+        }
 
     def _settle(self, now: float, seconds: float = SETTLE_SECONDS) -> None:
         # A blink never shortens a longer wait that is already running.
@@ -179,24 +263,29 @@ class CalibrationSession:
             self._settle(now)
         if len(features) >= 6:
             self._heads.append((float(features[4]), float(features[5])))
-        if self.index >= 5 and prediction is not None and self.smoother is not None:
+        raw = prediction
+        if self.index >= TRAINING and prediction is not None and self.smoother is not None:
             # Feed the smoother while settling too, so it has converged when sampling starts.
             prediction = self.smoother.update(now, (float(prediction[0]), float(prediction[1])))
         if self.settle_until is not None and now < self.settle_until:
             return None
-        if self.index < 5:
+        if self.index < TRAINING:
             self._point_samples.append(features.copy())
         elif prediction is not None:
             self.errors.append(
                 (float(prediction[0] - self.point[0]), float(prediction[1] - self.point[1]))
             )
+            # Kept in step with ``errors`` for the opt-in diagnostic report.
+            self.raw_errors.append((float(raw[0] - self.point[0]), float(raw[1] - self.point[1])))
+            self.check_features.append(features.copy())
+            self.check_times.append(now)
         else:
             return None
         self.count += 1
-        needed = TRAIN_SAMPLES if self.index < 5 else CHECK_SAMPLES
+        needed = TRAIN_SAMPLES if self.index < TRAINING else CHECK_SAMPLES
         if self.count < needed:
             return None
-        if self.index < 5:
+        if self.index < TRAINING:
             blocks = robust_blocks(self._point_samples)
             self.features.extend(blocks)
             self.labels.extend([self.point] * len(blocks))
@@ -205,9 +294,9 @@ class CalibrationSession:
         self.count = 0
         self.point_started = now
         self._settle(now)
-        if self.index == 5:
+        if self.index == TRAINING:
             return 'fit'
-        if self.index == 9:
+        if self.index == TOTAL:
             self.complete = True
             return 'validate'
         return 'advance'

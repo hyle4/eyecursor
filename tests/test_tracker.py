@@ -78,6 +78,14 @@ class NumericTrackerTests(unittest.TestCase):
         self.features = rng.uniform(0, 1, (150, 10))
         self.labels = self.features[:, :2] * [1000, 800]
 
+    def test_reduced_accuracy_is_accepted_and_flagged(self):
+        self.tracker.fit(self.features, self.labels)
+        quality = self.tracker.validate([(130, 130)] * 80)
+        self.assertTrue(quality['reduced_accuracy'])
+        self.assertIsNotNone(self.tracker.model)
+        self.assertEqual(self.tracker.uncertainty, quality['p95_error_px'])
+        self.assertFalse(self.tracker.validate([(10, 10)] * 80)['reduced_accuracy'])
+
     def test_calibration_recovers_gaze_without_centre_bias(self):
         """Five-point calibration with real eye geometry: per-eye iris axes point to the nose."""
         from eyecursor.calibration import CHECK_POINTS, CalibrationSession

@@ -289,7 +289,7 @@ class FakeSession:
 
     def collect(self, features, prediction, now, blink=False):
         self.calls += 1
-        if self.index == 5:
+        if self.index == tracking_worker.TRAINING:
             return 'validate'
         return 'fit' if self.calls == 1 else 'validate'
 

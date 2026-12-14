@@ -76,8 +76,11 @@ Sonar shows text-only health information and never displays or stores the image.
 
 ## Calibration problems
 
+- **"Calibrated with reduced accuracy (N px)"**: the validation error was between
+  160 and 240 px. Sonar works, but previews sometimes land on a neighbouring
+  control; use Tab. Calibrate again, keeping your head still, for better accuracy.
 - **"Calibration was not accurate enough: gaze was off by up to N px"**: the
-  validation error exceeded 160 px, the farthest Sonar searches from your gaze.
+  validation error exceeded 240 px.
   The message continues with advice based on what was measured during
   calibration: head movement, how often your eyes were lost, image brightness and
   the camera's frame rate. Follow it and calibrate again. Sitting 50 to 70 cm from

@@ -78,6 +78,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   outliers are removed and frames are averaged in groups of five, and validation
   measures gaze through the same smoothing Sonar uses. Earlier calibration
   profiles are replaced by a new calibration.
+- Calibration uses a nine-point grid instead of five markers. Five
+  markers could not determine the gaze model, because real iris features couple
+  the axes, so points between markers were off by 80-140 px. Validation markers
+  now sit between grid markers near each edge, and each marker takes 20 frames,
+  which keeps calibration short and limits head drift.
+- A calibration whose 95th-percentile error is between 160 and 240 px is
+  accepted with reduced accuracy and a desktop notification, instead of being
+  rejected; previews may land on a neighbour, which Tab corrects. Calibration
+  advice now also detects slow head drift.
 - While tracking, the camera keeps a constant frame rate instead of dropping to
   10 fps indoors (V4L2 "exposure, dynamic framerate" is turned off and restored
   afterwards).

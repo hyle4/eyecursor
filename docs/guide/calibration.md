@@ -21,22 +21,26 @@ first checks the camera, then starts calibration. To redo it later, press
    arrives, how dark it is, and whether a face is visible. **Your face is never
    displayed.** Calibration starts only after the tracker sees usable open-eye
    data, so a missing face never consumes a marker's time.
-2. **Five training markers.** Look comfortably at each marker (centre and four
-   inset corners). Sonar waits 0.6 seconds after each marker appears, so your eyes
-   and the camera have settled, then collects 30 valid frames. Frames that disagree
-   with the rest are discarded and the remainder are averaged in groups of five, so
-   webcam jitter does not pull the result toward the centre of the screen. The model
-   uses only iris and eyelid measurements, which five markers can determine.
-3. **Four validation markers.** Four *independent* locations (edge midpoints)
-   measure how well the fitted model predicts where you look, through the same
-   smoothing that Sonar applies during use.
-4. **Verdict.** If the 95th-percentile error is above **160 logical pixels**, or
-   too few valid samples were collected, calibration is rejected and the model is
-   discarded. Otherwise the measured error is kept as the tracking *uncertainty*,
+2. **Nine training markers.** Look comfortably at each marker: the centre, then a
+   3 x 3 grid around the edge of the screen. Sonar waits 0.6 seconds after each
+   marker appears, so your eyes and the camera have settled, then collects 20 valid
+   frames. Frames that disagree with the rest are discarded and the remainder are
+   averaged in groups of five, so webcam jitter does not pull the result toward the
+   centre of the screen. The model uses only iris and eyelid measurements.
+3. **Four validation markers.** Four *independent* locations between the grid
+   markers, one near each edge, measure how well the fitted model predicts where
+   you look, through the same smoothing that Sonar applies during use.
+4. **Verdict.** Sonar looks for controls at most **160 logical pixels** from your
+   gaze. If the 95th-percentile validation error is within that, calibration is
+   accurate. Up to **240 px** it is accepted with *reduced accuracy*: a desktop
+   notification says so, previews sometimes land on a neighbouring control, and
+   Tab moves to the right one (nothing is activated until you release the key).
+   Above 240 px, or with too few valid samples, calibration is rejected and the
+   model is discarded. The measured error is kept as the tracking *uncertainty*,
    which widens the minimum target reach (never below 48 px).
 
 Blink normally. Press **Space** to pause calibration and Space again to resume;
-**Escape** exits. Calibration takes about 20 seconds at 30 fps and up to 40
+**Escape** exits. Calibration takes about 20 seconds at 30 fps and about 35
 seconds on a camera that runs at 10 fps. While tracking, Sonar asks the camera to
 keep a constant frame rate instead of slowing down to brighten a dim room (V4L2
 "exposure, dynamic framerate"), and restores the camera's own setting afterwards.

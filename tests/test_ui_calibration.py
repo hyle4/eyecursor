@@ -18,7 +18,7 @@ PROGRESS = {
     'phase': 'Look at the marker',
     'message': 'Hold your gaze steady',
     'completed': 3,
-    'total': 9,
+    'total': 13,
     'samples': 42,
 }
 
@@ -72,7 +72,7 @@ class CalibrationUITests(unittest.TestCase):
         self.assertEqual((self.ui.dot_x, self.ui.dot_y), (120.5, 240.0))
         self.assertEqual(self.ui.title.text(), 'Look at the marker')
         self.assertEqual(self.ui.message.text(), 'Hold your gaze steady')
-        self.assertEqual(self.ui.progress.text(), '3 / 9 markers · 42 samples')
+        self.assertEqual(self.ui.progress.text(), '3 / 13 markers · 42 samples')
 
     def test_an_error_message_survives_progress_until_the_next_begin(self):
         self.ui.begin()

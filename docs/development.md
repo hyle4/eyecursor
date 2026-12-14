@@ -72,3 +72,14 @@ an accessibility, privacy and safety statement in the pull request.
 [Support](https://github.com/hyle4/eyecursor/blob/main/SUPPORT.md) ·
 [Security policy](https://github.com/hyle4/eyecursor/blob/main/SECURITY.md) ·
 [Third-party notices](https://github.com/hyle4/eyecursor/blob/main/THIRD_PARTY_NOTICES.md)
+
+## Calibration diagnostics
+
+To investigate calibration accuracy, start Sonar with
+`EYECURSOR_CALIBRATION_REPORT=/path/to/report.jsonl`. After each calibration the tracking
+worker appends one JSON line with aggregate numbers: frame rate, lost frames, head movement,
+per-marker feature averages and spreads, the fitted coefficients, and for each validation
+marker the error statistics and its short error trace (seconds and pixel offsets from the
+marker). It never contains images. The report is written only when the variable is set;
+delete it when you are done, because it describes your eyes much like a calibration profile.
+
