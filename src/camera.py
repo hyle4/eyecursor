@@ -77,10 +77,6 @@ class Camera:
         with self.lock:
             return self.latest
 
-    def read_frame(self):
-        sample = self.snapshot()
-        return (True, sample[0]) if sample else (False, None)
-
     def stop(self):
         self.stop_event.set()
         if self.thread:

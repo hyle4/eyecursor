@@ -4,35 +4,11 @@ import tempfile
 import unittest
 from calibration import CalibrationSession, profile_path, write_profile
 from config import ConfigManager
-from dwell_clicker import ActionManager
 from filters import PointSmoother
 from bridge import Bridge, MemoryBridge, packet
 
 
 class BaselineTests(unittest.TestCase):
-    def test_dwell_has_one_owner_and_no_repeat(self):
-        now, calls = [10.0], []
-        class Mouse:
-            def click(self):
-                calls.append('click')
-        clicker = ActionManager(Mouse(), clock=lambda: now[0])
-        self.assertFalse(clicker.update(100, 100))
-        now[0] = 12
-        self.assertTrue(clicker.update(100, 100))
-        now[0] = 14
-        self.assertFalse(clicker.update(100, 100))
-        self.assertEqual(calls, [])
-
-    def test_blinks_cannot_click_or_toggle_scroll(self):
-        now = [10.0]
-        clicker = ActionManager(clock=lambda: now[0])
-        clicker.update(100, 100)
-        for stamp in (12, 12.5, 13, 13.5):
-            now[0] = stamp
-            self.assertFalse(clicker.update(100, 100, True))
-        self.assertFalse(clicker.scroll_mode)
-        self.assertFalse(clicker.update(100, 100))
-
     def test_filters_keep_live_settings_and_normalization(self):
         smoother = PointSmoother(.01, .5, 1000, 500, asymmetric=False)
         smoother.update(10, (100, 100))

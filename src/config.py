@@ -83,5 +83,3 @@ class ConfigManager:
             if os.path.exists(path):
                 os.unlink(path)
 
-
-config = ConfigManager()
