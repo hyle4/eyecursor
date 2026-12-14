@@ -1,7 +1,7 @@
 import math
 import unittest
 from dataclasses import replace
-from sonar import Rect, GazeSample, TargetCandidate, SonarEngine, ActionDispatcher
+from eyecursor.sonar import Rect, GazeSample, TargetCandidate, SonarEngine, ActionDispatcher
 
 
 def target(identity='a', x=100, revision='1'):

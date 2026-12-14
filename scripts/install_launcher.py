@@ -8,10 +8,13 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'src'))
+from eyecursor import paths  # noqa: E402  (standard library only)
 
 
 def exec_argument(value):
@@ -33,7 +36,7 @@ Name=Eyecursor Sonar
 GenericName=Gaze assistance
 Comment=Quiet gaze targeting with deliberate hold and release
 Exec={exec_argument(root / 'scripts/launch.sh')}
-Icon={root / 'assets/eyecursor.svg'}
+Icon={root / 'src/eyecursor/assets/eyecursor.svg'}
 Terminal=false
 Categories=Utility;Accessibility;
 Keywords=gaze;eyes;sonar;cursor;reading;
@@ -86,7 +89,7 @@ def start():
         try:
             with socket.socket(socket.AF_UNIX) as client:
                 client.settimeout(.2)
-                client.connect(str(ROOT / 'config/runtime/control.sock'))
+                client.connect(str(paths.socket_path()))
                 pid, uid, _ = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
                 if pid == process.pid and uid == os.getuid():
                     print(f'Eyecursor started and ready (PID {process.pid}).')

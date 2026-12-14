@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CLI and accessible-switch entry point; standard library only."""
 import argparse
-from bridge import DEFAULT_SOCKET, command
+from eyecursor.bridge import DEFAULT_SOCKET, command
 
 
 def main():

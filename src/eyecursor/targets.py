@@ -4,7 +4,7 @@ from dataclasses import asdict
 import hashlib
 import json
 import time
-from sonar import Rect, TargetCandidate
+from eyecursor.sonar import Rect, TargetCandidate
 
 ACTION_NAMES = {'click', 'press', 'activate', 'jump', 'select', 'open'}
 FIELD_ROLES = {'entry', 'password text', 'text entry'}

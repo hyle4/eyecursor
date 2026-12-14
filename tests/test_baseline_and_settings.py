@@ -2,10 +2,10 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from calibration import CalibrationSession, profile_path, write_profile
-from config import ConfigManager
-from filters import PointSmoother
-from bridge import Bridge, MemoryBridge, packet
+from eyecursor.calibration import CalibrationSession, profile_path, write_profile
+from eyecursor.config import ConfigManager
+from eyecursor.filters import PointSmoother
+from eyecursor.bridge import Bridge, MemoryBridge, packet
 
 
 class BaselineTests(unittest.TestCase):
@@ -127,7 +127,7 @@ class CameraFreshnessTests(unittest.TestCase):
         import sys
         from types import SimpleNamespace
         from unittest.mock import Mock, patch
-        from camera import Camera
+        from eyecursor.camera import Camera
         camera = Camera()
         device = Mock()
         device.isOpened.return_value = True
@@ -146,7 +146,7 @@ class CameraFreshnessTests(unittest.TestCase):
         import sys
         from types import SimpleNamespace
         from unittest.mock import patch
-        from camera import Camera
+        from eyecursor.camera import Camera
         camera = Camera()
         class Device:
             reads = 0

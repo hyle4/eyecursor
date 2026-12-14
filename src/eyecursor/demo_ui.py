@@ -4,7 +4,7 @@ import hashlib
 from PySide6.QtCore import Qt, QPoint
 from PySide6.QtGui import QPainter, QColor, QPen
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
-from sonar import Rect, TargetCandidate
+from eyecursor.sonar import Rect, TargetCandidate
 
 
 class DemoWindow(QWidget):

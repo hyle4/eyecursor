@@ -8,7 +8,7 @@ import math
 import sys
 import time
 from importlib.metadata import version
-from calibration import write_profile
+from eyecursor.calibration import write_profile
 
 
 def iris_features(landmarks):
@@ -43,9 +43,9 @@ def eye_openness(landmarks):
 
 
 def vision_library():
-    if version('eyeGestures') != '3.2.4' or version('mediapipe') != '0.10.14':
+    if version('eyeGestures') != '3.2.4' or version('mediapipe') != '0.10.21':
         raise RuntimeError('Tracker SDK version differs from the tested adapter; reinstall project dependencies')
-    # MediaPipe 0.10.14 imports its optional audio recorder eagerly. PortAudio
+    # MediaPipe 0.10.x imports its optional audio recorder eagerly. PortAudio
     # device enumeration can hang before any vision model is constructed.
     # The dedicated vision worker never uses audio; trigger the SDK's optional
     # ImportError fallback during this import and restore the module table afterwards.

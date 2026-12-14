@@ -11,10 +11,10 @@ import socket
 import threading
 import time
 
-from bridge import DEFAULT_SOCKET, MAX_PACKET, packet
-from hyprland import Hyprland
-from targets import AccessibleTargets
-from actuator import NativeActuator
+from eyecursor.bridge import DEFAULT_SOCKET, MAX_PACKET, packet
+from eyecursor.hyprland import Hyprland
+from eyecursor.targets import AccessibleTargets
+from eyecursor.actuator import NativeActuator
 
 
 def doctor():
@@ -57,7 +57,7 @@ def main():
     gi.require_version('Gtk4LayerShell', '1.0')
     from gi.repository import Gtk, Gdk, GLib, Gio, GObject, Gtk4LayerShell as Layer
     import cairo
-    from sonar_paint import paint
+    from eyecursor.sonar_paint import paint
 
     if not Gtk.init_check():
         print('Native display unavailable', flush=True)

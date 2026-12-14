@@ -9,18 +9,18 @@ from pathlib import Path
 import sys
 import time
 
-from PySide6.QtCore import QObject, QEvent, QProcess, QTimer, Qt, QPoint
+from PySide6.QtCore import QObject, QEvent, QProcess, QProcessEnvironment, QTimer, Qt, QPoint
 from PySide6.QtGui import QCursor, QIcon, QPainter, QPixmap, QColor
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
 
-from bridge import Bridge, MemoryBridge, DEFAULT_SOCKET
-from config import ConfigManager, DEFAULT_CONFIG_PATH
-from metrics import Metrics
-from sonar import SonarEngine, GazeSample, TargetCandidate, ActionDispatcher
-from ui_calibration import CalibrationUI
-from ui_overlay import SettingsOverlay
+from eyecursor import paths
+from eyecursor.bridge import Bridge, MemoryBridge, DEFAULT_SOCKET
+from eyecursor.config import ConfigManager, DEFAULT_CONFIG_PATH
+from eyecursor.metrics import Metrics
+from eyecursor.sonar import SonarEngine, GazeSample, TargetCandidate, ActionDispatcher
+from eyecursor.ui_calibration import CalibrationUI
+from eyecursor.ui_overlay import SettingsOverlay
 
-ROOT = Path(__file__).parent.parent
 
 
 class Controller(QObject):
@@ -94,7 +94,7 @@ class Controller(QObject):
         app.installEventFilter(self)
         self.tray = self.create_tray()
         if args.demo:
-            from demo_ui import DemoWindow, DemoPreview
+            from eyecursor.demo_ui import DemoWindow, DemoPreview
             self.demo = DemoWindow()
             self.engine.trigger_label = 'Space'
             self.demo.on_close = self.shutdown
@@ -108,8 +108,11 @@ class Controller(QObject):
             if self.bridge_error:
                 self.settings.status.setText(self.bridge_error)
             else:
-                self.helper.start('/usr/bin/python3', [str(ROOT/'src/desktop_helper.py'), '--socket',
-                                                     str(args.socket), '--owner-pid', str(os.getpid())])
+                environment = QProcessEnvironment.systemEnvironment()
+                environment.insert('PYTHONPATH', str(paths.package_parent()))
+                self.helper.setProcessEnvironment(environment)
+                self.helper.start(paths.system_python(), ['-m', 'eyecursor.desktop_helper', '--socket',
+                                                          str(args.socket), '--owner-pid', str(os.getpid())])
         if args.enable_actions:
             self.config.set('actuation_enabled', True)
             self.settings.enable_actions.setChecked(True)
@@ -362,7 +365,7 @@ class Controller(QObject):
         self.bridge.send({'kind': 'monitor', 'name': self.geometry['name']})
         self.stopping_worker = False
         self.worker_generation += 1
-        self.worker.start(sys.executable, [str(ROOT/'src/tracking_worker.py'), '--camera',
+        self.worker.start(sys.executable, ['-m', 'eyecursor.tracking_worker', '--camera',
                           str(self.config.get('camera_index')), '--geometry', json.dumps(self.geometry),
                           '--cutoff', str(self.config.get('smoothing_min_cutoff')),
                           '--beta', str(self.config.get('smoothing_beta'))]

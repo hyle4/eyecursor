@@ -8,10 +8,11 @@ import socket
 import struct
 import stat
 import threading
+from eyecursor import paths
 
 PROTOCOL = 1
 MAX_PACKET = 262144
-DEFAULT_SOCKET = Path(__file__).parent.parent / 'config/runtime/control.sock'
+DEFAULT_SOCKET = paths.socket_path()
 
 
 def packet(message):

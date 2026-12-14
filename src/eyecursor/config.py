@@ -5,8 +5,9 @@ import os
 import re
 from pathlib import Path
 import tempfile
+from eyecursor import paths
 
-DEFAULT_CONFIG_PATH = Path(__file__).parent.parent / 'config' / 'settings.json'
+DEFAULT_CONFIG_PATH = paths.settings_path()
 DEFAULTS = {'camera_index': 0, 'smoothing_min_cutoff': 4.0, 'smoothing_beta': 0.5,
             'dwell_time_seconds': 1.5, 'dwell_drift_tolerance': 30.0,
             'acquisition_ms': 180, 'hysteresis_ms': 120, 'sample_age_ms': 150,

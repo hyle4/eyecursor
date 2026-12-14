@@ -47,9 +47,12 @@ class LauncherTests(unittest.TestCase):
                 'Path("pid").write_text(str(os.getpid()))\n'
                 'Path("loaded").write_text(Path("version").read_text())\n'
                 'while True: time.sleep(.02)\n')
-            (root / 'src/ctl.py').write_text(
-                'import os, signal\nfrom pathlib import Path\n'
+            (root / '.venv/bin').mkdir(parents=True)
+            ctl = root / '.venv/bin/eyecursor-ctl'
+            ctl.write_text(
+                '#!/usr/bin/python3\nimport os, signal\nfrom pathlib import Path\n'
                 'os.kill(int(Path("pid").read_text()), signal.SIGTERM)\n')
+            ctl.chmod(0o755)
             (root / 'version').write_text('old')
             first = subprocess.Popen([str(root / 'scripts/launch.sh')], cwd=root)
             second = None

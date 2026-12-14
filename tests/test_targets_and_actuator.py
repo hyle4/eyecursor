@@ -1,9 +1,9 @@
 from dataclasses import asdict
 from types import SimpleNamespace
 import unittest
-from sonar import Rect
-from targets import AccessibleTargets, transform_bounds
-from actuator import NativeActuator
+from eyecursor.sonar import Rect
+from eyecursor.targets import AccessibleTargets, transform_bounds
+from eyecursor.actuator import NativeActuator
 
 
 class States:

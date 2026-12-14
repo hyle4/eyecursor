@@ -10,7 +10,7 @@ printf '\nEyecursor launch: %s\n' "$(date --iso-8601=seconds)"
 exec 9>.cache/launcher/instance.lock
 if ! flock -n 9; then
   # The controller closes its helpers and cancels selection before releasing the lock.
-  if ! /usr/bin/python3 src/ctl.py quit; then
+  if ! .venv/bin/eyecursor-ctl quit; then
     printf '%s\n' 'Cannot reach the running instance; it was left running.'
     exit 1
   fi

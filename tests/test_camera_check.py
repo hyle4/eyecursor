@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from camera_check import CameraHealth, camera_message
+from eyecursor.camera_check import CameraHealth, camera_message
 
 
 class CameraCheckTests(unittest.TestCase):

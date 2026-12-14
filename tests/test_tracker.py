@@ -11,7 +11,7 @@ try:
 except ImportError:
     np = None
 
-from tracker import FaceTracker, vision_library, iris_features, eye_openness
+from eyecursor.tracker import FaceTracker, vision_library, iris_features, eye_openness
 
 
 class IrisTests(unittest.TestCase):

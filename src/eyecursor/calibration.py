@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import os
 import tempfile
+from eyecursor import paths
 
 TRAIN_POINTS = ((.5, .5), (.15, .15), (.85, .15), (.85, .85), (.15, .85))
 CHECK_POINTS = ((.5, .15), (.85, .5), (.5, .85), (.15, .5))
@@ -90,7 +91,7 @@ class CalibrationSession:
 
 
 def profile_path(identity, directory=None):
-    root = Path(directory) if directory else Path(__file__).parent.parent / 'config/profiles'
+    root = Path(directory) if directory else paths.profiles_dir()
     digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:24]
     return root / f'{digest}.json'
 

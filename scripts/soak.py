@@ -5,8 +5,7 @@ from pathlib import Path
 import sys
 import time
 import tracemalloc
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent/'src'))
-from sonar import SonarEngine, GazeSample, Rect, TargetCandidate, ActionDispatcher
+from eyecursor.sonar import SonarEngine, GazeSample, Rect, TargetCandidate, ActionDispatcher
 
 
 def main():

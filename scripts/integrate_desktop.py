@@ -16,7 +16,7 @@ MARKER = 'require("hypr.eyecursor") -- Eyecursor managed controls'
 def render_bindings(root=ROOT, key='F8'):
     if not re.fullmatch(r'[A-Za-z0-9_]+', key):
         raise ValueError('Trigger must be a single keysym, for example F8')
-    ctl = '/usr/bin/python3 ' + shlex.quote(str(root/'src/ctl.py'))
+    ctl = shlex.quote(str(root/'.venv/bin/eyecursor-ctl'))
     # Lua strings use JSON escaping; shell commands use shlex quoting separately.
     commands = {name: json.dumps(ctl+' '+name) for name in ('begin', 'end', 'cancel', 'next', 'previous', 'up', 'down', 'settings', 'pause')}
     return f'''-- Eyecursor: held preview, explicit release, guaranteed Escape/release exits.
@@ -82,7 +82,7 @@ def main():
     args = parser.parse_args()
     if args.key is None:
         sys.path.insert(0, str(ROOT/'src'))
-        from config import ConfigManager
+        from eyecursor.config import ConfigManager
         args.key = ConfigManager().get('trigger_key', 'F8')
     if args.install and args.uninstall:
         parser.error('Choose install or uninstall')
@@ -128,7 +128,7 @@ def main():
         service.parent.mkdir(parents=True, exist_ok=True)
         service.write_text(render_service())
         sys.path.insert(0, str(ROOT/'src'))
-        from config import ConfigManager
+        from eyecursor.config import ConfigManager
         config = ConfigManager()
         config.set('trigger_key', args.key)
         config.save()

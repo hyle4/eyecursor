@@ -16,7 +16,7 @@ try:
     from PySide6.QtCore import QEvent, Qt, QPoint
     from PySide6.QtGui import QKeyEvent
     from PySide6.QtWidgets import QApplication
-    from main import Controller
+    from eyecursor.main import Controller
 except ImportError:
     QApplication = None
 
@@ -36,7 +36,7 @@ class DeploymentTests(unittest.TestCase):
 
     def test_shell_and_lua_quotes_are_separate(self):
         text = render_bindings(Path('/tmp/Project with spaces'), 'F7')
-        self.assertIn("'/tmp/Project with spaces/src/ctl.py'", text)
+        self.assertIn("'/tmp/Project with spaces/.venv/bin/eyecursor-ctl'", text)
         self.assertIn('release = true, ignore_mods = true', text)
         self.assertIn('hl.get_current_submap() == "eyecursor-preview"', text)
 
@@ -127,7 +127,7 @@ class GuiIntegrationTests(unittest.TestCase):
         core.bridge.connected = True
         core.browser_verified = core.calibrated = True
         core.config.set('actuation_enabled', True)
-        with patch('main.time.monotonic', return_value=core.engine.last_now):
+        with patch('eyecursor.main.time.monotonic', return_value=core.engine.last_now):
             for _ in range(20):
                 core.handle_command('down')
             core.handle_command('end')

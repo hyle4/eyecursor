@@ -9,11 +9,11 @@ import sys
 import threading
 import time
 
-from calibration import CalibrationSession, profile_path
-from camera import Camera
-from camera_check import CameraHealth
-from filters import PointSmoother
-from sonar import GazeSample
+from eyecursor.calibration import CalibrationSession, profile_path
+from eyecursor.camera import Camera
+from eyecursor.camera_check import CameraHealth
+from eyecursor.filters import PointSmoother
+from eyecursor.sonar import GazeSample
 
 
 def main():
@@ -57,7 +57,7 @@ def main():
         if stopping.is_set():
             return 0
         emit('status', message='Loading eye tracker')
-        from tracker import FaceTracker
+        from eyecursor.tracker import FaceTracker
         tracker = FaceTracker()
         first = camera.snapshot()
         if first is None:

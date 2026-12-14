@@ -1,6 +1,6 @@
 """Native action boundary, independently testable without GTK or desktop input."""
 import time
-from sonar import TargetCandidate
+from eyecursor.sonar import TargetCandidate
 
 
 class NativeActuator:
