@@ -1,0 +1,144 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build distributions and SBOM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Check the tag against main and the package version
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor HEAD FETCH_HEAD; then
+            echo "::error::Tag $GITHUB_REF_NAME is not on main"
+            exit 1
+          fi
+          version="$(uv version --short --frozen)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match pyproject version $version"
+            exit 1
+          fi
+      - name: Build sdist and wheel
+        run: uv build --frozen
+      - name: Check package metadata
+        run: uvx twine@7.0.0 check --strict dist/*
+      - name: Generate CycloneDX SBOM from the locked runtime dependencies
+        run: |
+          uv export --frozen --no-dev --no-emit-project --format requirements-txt \
+            --output-file "$RUNNER_TEMP/requirements.txt"
+          uvx --from cyclonedx-bom==9.0.2 cyclonedx-py requirements \
+            "$RUNNER_TEMP/requirements.txt" --pyproject pyproject.toml \
+            --output-reproducible --of JSON --sv 1.6 -o sbom.cdx.json
+      - name: Upload distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+      - name: Upload SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom.cdx.json
+          if-no-files-found: error
+
+  github-release:
+    name: GitHub release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # Create the release and upload assets.
+      id-token: write # Sign the build provenance attestation.
+      attestations: write # Store the attestation.
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Download SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*
+            sbom.cdx.json
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          notes_args=(--generate-notes)
+          if [ -f CHANGELOG.md ]; then
+            awk -v v="$version" '
+              /^## / {
+                if (found) exit
+                heading = $0
+                gsub(/\[|\]/, "", heading)
+                split(heading, parts, " ")
+                sub(/^v/, "", parts[2])
+                if (parts[2] == v) { found = 1; next }
+              }
+              found
+            ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+            if grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+              notes_args=(--notes-file "$RUNNER_TEMP/notes.md")
+            fi
+          fi
+          prerelease_args=()
+          if [[ "$version" =~ [A-Za-z] ]]; then
+            prerelease_args=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* sbom.cdx.json \
+            --verify-tag --title "$GITHUB_REF_NAME" "${notes_args[@]}" "${prerelease_args[@]}"
+
+  pypi:
+    name: Publish to PyPI
+    needs: [build, github-release]
+    # Disabled until the repository variable PUBLISH_TO_PYPI is set to 'true' and a
+    # PyPI trusted publisher is configured for this workflow and the 'pypi' environment.
+    if: vars.PUBLISH_TO_PYPI == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/p/eyecursor-sonar
+    permissions:
+      id-token: write # Trusted publishing (OIDC) to PyPI.
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

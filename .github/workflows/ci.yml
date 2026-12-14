@@ -1,0 +1,187 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly, so new advisories and upstream tool changes surface without a push.
+    - cron: '17 4 * * 1'
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_FROZEN: '1'
+  UV_NO_PROGRESS: '1'
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Ruff lint
+        run: uv run --only-group lint ruff check src tests scripts
+      - name: Ruff format
+        run: uv run --only-group lint ruff format --check src tests scripts
+      - name: ShellCheck
+        run: uvx --from shellcheck-py==0.11.0.1 shellcheck scripts/*.sh
+      - name: Typos
+        run: uvx typos@1.53.0
+      - name: actionlint
+        run: uvx --from actionlint-py==1.7.12.25 actionlint
+      - name: REUSE compliance
+        run: uvx reuse@6.3.0 lint
+
+  types:
+    name: Types (mypy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install dependencies
+        run: uv sync
+      - name: mypy
+        run: uv run mypy
+
+  test:
+    name: Test (Python 3.12)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      QT_QPA_PLATFORM: offscreen
+      MPLBACKEND: Agg
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install system libraries (Qt offscreen, MediaPipe EGL/GLES)
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes \
+            libegl1 libgl1 libgles2 libopengl0 libxkbcommon0 \
+            libfontconfig1 libdbus-1-3 libglib2.0-0t64
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install dependencies
+        run: uv sync
+      - name: pytest with coverage
+        run: uv run pytest --cov --cov-report=xml --cov-report=term
+      - name: Upload coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: error
+          retention-days: 14
+
+  helper-compat:
+    name: Desktop helper (Python ${{ matrix.python-version }}, stdlib only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.12', '3.13', '3.14']
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Import helper modules with the standard library only
+        # The desktop helper runs under the system Python, outside the project venv.
+        # -S drops site-packages so any third-party import fails here.
+        run: |
+          PYTHONPATH=src python -S -c "
+          import importlib
+          for name in ('paths', 'bridge', 'ctl', 'sonar', 'targets', 'hyprland', 'actuator',
+                       'desktop_helper', 'config', 'sonar_paint', 'metrics'):
+              importlib.import_module('eyecursor.' + name)
+          print('imported without third-party packages')
+          "
+      - name: Run stdlib-only unit tests
+        run: |
+          PYTHONPATH=src:. python -S -m unittest -v \
+            tests.test_paths tests.test_bridge tests.test_ctl tests.test_sonar \
+            tests.test_stdlib_only
+
+  build:
+    name: Build distributions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Build sdist and wheel
+        run: uv build
+      - name: Check package metadata
+        run: uvx twine@7.0.0 check --strict dist/*
+      - name: Upload distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Export locked runtime requirements
+        run: >-
+          uv export --no-dev --no-emit-project --format requirements-txt
+          --output-file "$RUNNER_TEMP/requirements.txt"
+      - name: Audit against the PyPI advisory database
+        # PYSEC-2026-1805 (CVE-2026-0994, protobuf ParseDict recursion DoS) has its fix only
+        # in protobuf 5.29.6 and later, which mediapipe 0.10.21 forbids (protobuf<5). The
+        # application never feeds untrusted JSON to protobuf. Remove this ignore once the
+        # MediaPipe pin can move.
+        run: >-
+          uvx pip-audit@2.10.1 --strict --disable-pip --require-hashes
+          --requirement "$RUNNER_TEMP/requirements.txt"
+          --ignore-vuln PYSEC-2026-1805

@@ -1,0 +1,13 @@
+# Spell-check configuration for https://github.com/crate-ci/typos
+# Run with `uvx typos`; add real domain vocabulary below instead of rewording prose.
+
+[files]
+extend-exclude = [
+  "uv.lock",       # generated; contains hashes
+  "LICENSE",       # verbatim licence texts
+  "LICENSES/",
+]
+
+[default.extend-words]
+# Accessibility vocabulary: ALS is amyotrophic lateral sclerosis, not a typo of "also".
+ALS = "ALS"
