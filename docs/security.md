@@ -70,7 +70,8 @@ make a stale or replayed confirmation harmless.
 
 Profiles are numbers-only JSON in a private directory, written atomically, size-limited on
 load and fully validated; Sonar does not load pickled models. Settings are validated against
-ranges and types and written atomically with mode 0600.
+ranges and types and written atomically with mode 0600; a settings directory that Sonar
+creates is private (0700).
 
 ## Installers and changes to your configuration
 

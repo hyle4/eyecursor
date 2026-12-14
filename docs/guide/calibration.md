@@ -45,7 +45,7 @@ A successful calibration is saved so you do not repeat it every launch:
 | Permissions | Directory mode 0700, files mode 0600; an older, more open directory is tightened |
 | Contents | Numbers only: model coefficients, normalisation values, head reference values, quality figures and the identity below. No images. |
 | Identity | Stable `/dev/v4l` camera device, camera index, capture resolution, display geometry and scale, and the tracker and MediaPipe version |
-| Lifetime | 7 days; expired profiles are deleted |
+| Lifetime | 7 days; expired profiles are never loaded and are deleted when tracking next starts |
 | Invalid profiles | Corrupt, future-dated, mismatched or wrongly-versioned profiles are set aside as `.invalid` files instead of being retried on every start |
 
 A reused profile is revalidated: the sequence resumes at the four validation

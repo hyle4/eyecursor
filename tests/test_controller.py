@@ -159,6 +159,27 @@ class GuiIntegrationTests(unittest.TestCase):
         finally:
             core.args.demo = original_demo
 
+    def test_enable_actions_flag_lasts_for_this_run_only(self):
+        core = self.make_controller(enable_actions=True)
+        demo = core.demo
+        core.demo = None
+        core.args.demo = False
+        core.calibrated = core.browser_verified = True
+        core.bridge.connected = True
+        try:
+            self.assertTrue(core.settings.enable_actions.isChecked())
+            self.assertTrue(core.actions_ready())
+            self.assertFalse(core.config.get('actuation_enabled'))
+            core.save_timer.stop()
+            core.config.save()
+            saved = json.loads(core.config.config_path.read_text())
+            self.assertFalse(saved['actuation_enabled'])
+            core.settings.enable_actions.setChecked(False)
+            self.assertFalse(core.actions_ready())
+        finally:
+            core.args.demo = True
+            core.demo = demo
+
     def test_start_keeps_preview_only_and_a_saved_actions_choice(self):
         core = self.controller
         demo = core.demo

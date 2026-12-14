@@ -83,6 +83,8 @@ class ConfigManager:
                         self.set(key, value)
                     except ValueError:
                         self.warning = f'Invalid {key}; using default'
+        except RecursionError:
+            self.warning = 'Settings could not be loaded: nested too deeply'
         except (OSError, ValueError) as exc:
             self.warning = f'Settings could not be loaded: {exc}'
 
@@ -116,9 +118,9 @@ class ConfigManager:
         self.settings[key] = value
 
     def save(self) -> None:
-        """Write the settings atomically with mode 0600, creating the parent directory."""
+        """Write the settings atomically with mode 0600, creating a private (0700) directory."""
         parent = self.config_path.parent
-        parent.mkdir(parents=True, exist_ok=True)
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         descriptor, name = tempfile.mkstemp(dir=parent, prefix='.settings-')
         try:
             with os.fdopen(descriptor, 'w') as stream:

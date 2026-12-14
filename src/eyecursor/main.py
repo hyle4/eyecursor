@@ -109,6 +109,8 @@ class Controller(QObject):
         )
         self.presenter = Presenter(self.settings, self.tray)
         self.trigger_key: int | None = None
+        # --enable-actions opts in for this run only; the saved preference is unchanged.
+        self.session_actions = bool(args.enable_actions)
         self.apply_trigger()
         self.connect_signals()
         self.timer = QTimer(self)
@@ -116,9 +118,10 @@ class Controller(QObject):
         self.timer.start(TICK_MS)
         app.installEventFilter(self)
         self.start_mode()
-        if args.enable_actions:
-            self.config.set('actuation_enabled', True)
+        if self.session_actions:
+            blocked = self.settings.enable_actions.blockSignals(True)
             self.settings.enable_actions.setChecked(True)
+            self.settings.enable_actions.blockSignals(blocked)
 
     def connect_signals(self) -> None:
         settings, calibration, tracker, link = (
@@ -218,6 +221,8 @@ class Controller(QObject):
         except ValueError as exc:
             self.set_status(str(exc))
             return
+        if key == 'actuation_enabled':
+            self.session_actions = False  # an explicit choice in the window replaces the flag
         self.save_timer.start(250)
         self.cancel('Comfort settings changed')
         self.engine.configure(
@@ -291,7 +296,7 @@ class Controller(QObject):
         return bool(
             self.demo
             or (
-                self.config.get('actuation_enabled')
+                (self.config.get('actuation_enabled') or self.session_actions)
                 and self.calibrated
                 and self.browser_verified
                 and self.link.connected
@@ -652,7 +657,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         '--enable-actions',
         action='store_true',
-        help='Enable confirmed actions after runtime readiness gates',
+        help='Enable confirmed actions for this run, after the readiness gates pass '
+        '(the saved preference is not changed)',
     )
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG_PATH)
     parser.add_argument('--socket', type=Path, default=DEFAULT_SOCKET)

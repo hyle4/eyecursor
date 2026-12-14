@@ -87,7 +87,16 @@ class SettingsTests(unittest.TestCase):
             config = ConfigManager(path)
             config.save()
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
             self.assertEqual([p.name for p in path.parent.iterdir()], ['settings.json'])
+
+    def test_deeply_nested_settings_warn_instead_of_crashing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'settings.json'
+            path.write_text('[' * 100_000)
+            config = ConfigManager(path)
+            self.assertIn('could not be loaded', config.warning)
+            self.assertFalse(config.get('actuation_enabled'))
 
 
 class LegacyMigrationTests(unittest.TestCase):

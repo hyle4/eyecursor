@@ -10,7 +10,8 @@ the tracking process, and no data is sent over the network.**
 - Gaze coordinates and the names of controls are never written to disk or logs, and
   are not in session reports.
 - The only biometric-adjacent data stored is a numbers-only calibration profile, kept
-  in a private directory for at most seven days.
+  in a private directory. It is valid for seven days; an expired profile is never loaded
+  and is deleted the next time tracking starts.
 - Sonar makes no network connections, has no telemetry and no account.
 
 ## What data exists
@@ -23,7 +24,7 @@ the tracking process, and no data is sent over the network.**
 | **Target names and bounds** (labels of nearby controls from the accessibility tree) | Memory of the desktop helper, sent over the private socket to the engine for the preview. Labels are truncated to 100 characters. | While the target snapshot is current; never stored. |
 | **Camera health** | Aggregate numbers (brightness, contrast, face found) and a text message. | Current state only. |
 | **Settings** | `$XDG_CONFIG_HOME/eyecursor/settings.json`, mode 0600. | Until you delete it. Contains comfort values and the trigger key, no personal data. |
-| **Calibration profile** | `$XDG_STATE_HOME/eyecursor/profiles`, mode 0600 in a 0700 directory. | 7 days, then deleted. |
+| **Calibration profile** | `$XDG_STATE_HOME/eyecursor/profiles`, mode 0600 in a 0700 directory. | Valid for 7 days. Expired profiles are never loaded and are deleted the next time tracking starts. |
 | **Launch log** | `$XDG_STATE_HOME/eyecursor/launch.log`, rotated at 1 MiB. | Until you delete it. Holds start-up and error text; by design it never receives frames, gaze coordinates or target names. |
 | **Session report** (optional) | Only where you point `--benchmark-output`. | Until you delete it. Aggregate counts and timing percentiles only. |
 | **Desktop integration backups** | `bindings.lua.eyecursor-backup-*` next to your Hyprland configuration (newest three kept). | Until the next install or uninstall prunes them. |

@@ -45,5 +45,5 @@ playground handles keys locally.
 | `eyecursor --demo --headless --smoke` | A one-action integration check used by `scripts/validate.sh`. Needs a Qt platform plugin; CI uses the offscreen one. |
 | `eyecursor --benchmark-output FILE` | Write an aggregate session report on exit. See [Evaluation](../evaluation.md). |
 | `eyecursor --baseline` | Experimental pointer-steering comparison mode. See [Evaluation](../evaluation.md#baseline-comparison). |
-| `eyecursor --enable-actions` | Enable confirmed actions once the runtime readiness gates pass. |
+| `eyecursor --enable-actions` | Enable confirmed actions for this run once the runtime readiness gates pass. The saved preference is not changed. |
 | `eyecursor --config FILE` / `--socket PATH` | Use another settings file or control socket. |
