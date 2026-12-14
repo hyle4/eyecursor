@@ -35,7 +35,10 @@ class XdgLocationTests(unittest.TestCase):
 
     def test_functions_do_not_create_directories(self):
         with tempfile.TemporaryDirectory() as directory:
-            env = dict.fromkeys(('XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR'), directory)
+            env = dict.fromkeys(
+                ('XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR'),
+                directory,
+            )
             with mock.patch.dict(os.environ, env):
                 paths.settings_path(), paths.profiles_dir(), paths.socket_path(), paths.cache_dir()
             self.assertEqual(os.listdir(directory), [])

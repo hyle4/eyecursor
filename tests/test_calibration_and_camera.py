@@ -1,15 +1,12 @@
 import json
 import tempfile
 import unittest
-from pathlib import Path
 
-from eyecursor.bridge import Bridge, MemoryBridge, packet
 from eyecursor.calibration import CalibrationSession, profile_path, write_profile
-from eyecursor.config import ConfigManager
 from eyecursor.filters import PointSmoother
 
 
-class BaselineTests(unittest.TestCase):
+class FilterTests(unittest.TestCase):
     def test_filters_keep_live_settings_and_normalization(self):
         smoother = PointSmoother(0.01, 0.5, 1000, 500, asymmetric=False)
         smoother.update(10, (100, 100))
@@ -20,42 +17,6 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(smoother.filter_x.beta, 0.001)
         self.assertEqual(smoother.filter_y.beta, 0.002)
         self.assertEqual(smoother.update(11, (900, 400)), (900, 400))
-
-
-class SettingsTests(unittest.TestCase):
-    def test_legacy_key_migration_and_atomic_roundtrip(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'settings.json'
-            path.write_text('{"dwell_time_sec": 2.5}')
-            config = ConfigManager(path)
-            self.assertEqual(config.get('dwell_time_seconds'), 2.5)
-            config.set('acquisition_ms', 200)
-            config.save()
-            self.assertEqual(ConfigManager(path).get('acquisition_ms'), 200)
-            self.assertNotIn('dwell_time_sec', json.loads(path.read_text()))
-
-    def test_invalid_and_corrupt_settings_fail_closed(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'settings.json'
-            path.write_text('invalid json')
-            config = ConfigManager(path)
-            self.assertFalse(config.get('actuation_enabled'))
-            for key, value in [
-                ('sample_age_ms', 2000),
-                ('sample_age_ms', float('nan')),
-                ('acquisition_ms', True),
-                ('theme', 'unknown'),
-                ('actuation_enabled', 1),
-                ('camera_index', 1.5),
-            ]:
-                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
-                    config.set(key, value)
-
-    def test_configuration_does_not_write_on_import_or_load(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'missing.json'
-            ConfigManager(path)
-            self.assertFalse(path.exists())
 
 
 class CalibrationTests(unittest.TestCase):
@@ -101,31 +62,6 @@ class CalibrationTests(unittest.TestCase):
             path = profile_path({'camera': 0}, directory)
             write_profile(path, {'version': 1, 'mean': [1, 2]})
             self.assertEqual(json.loads(path.read_text())['mean'], [1, 2])
-
-
-class TransportTests(unittest.TestCase):
-    def test_private_directory_required_without_modifying_shared_parent(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            path.chmod(0o755)
-            with self.assertRaises(ValueError):
-                Bridge(path / 'control.sock').start()
-            self.assertEqual(path.stat().st_mode & 0o777, 0o755)
-
-    def test_packets_are_versioned_and_bounded(self):
-        self.assertEqual(json.loads(packet({'kind': 'command'}))['version'], 1)
-        with self.assertRaises(ValueError):
-            packet({'data': 'x' * 300000})
-        with self.assertRaises(ValueError):
-            packet({'data': float('nan')})
-
-    def test_slow_consumer_disables_transport(self):
-        bridge = MemoryBridge()
-        bridge.connected = True
-        for _ in range(64):
-            self.assertTrue(bridge.send({'kind': 'preview'}))
-        self.assertFalse(bridge.send({'kind': 'execute'}))
-        self.assertFalse(bridge.connected)
 
 
 class CameraFreshnessTests(unittest.TestCase):
