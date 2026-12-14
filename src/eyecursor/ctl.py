@@ -29,6 +29,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     except CommandRejected as exc:
         print(f"Eyecursor rejected '{args.command}': {exc}", file=sys.stderr)
         return 1
+    except (FileNotFoundError, ConnectionRefusedError):
+        print(
+            f'Eyecursor unavailable: the app is not running (no control socket at {socket_path}).'
+            ' Start Eyecursor Sonar from the app launcher.',
+            file=sys.stderr,
+        )
+        return 1
     except (OSError, ValueError) as exc:
         print(f'Eyecursor unavailable: {exc}', file=sys.stderr)
         return 1

@@ -72,6 +72,7 @@ class CtlTests(unittest.TestCase):
         code, errors = self.run_ctl('begin')
         self.assertEqual(code, 1)
         self.assertIn('Eyecursor unavailable', errors)
+        self.assertIn('not running', errors)
 
     def test_nack_exits_nonzero_with_reason(self) -> None:
         def nack(client: socket.socket) -> None:
