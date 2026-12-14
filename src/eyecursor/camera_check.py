@@ -1,9 +1,11 @@
 """Text-only camera health; no image leaves the tracking process."""
 
 import time
+from typing import Any
 
 
-def camera_message(brightness, face_visible, blink=False):
+def camera_message(brightness: float, face_visible: bool, blink: bool = False) -> str:
+    """Human-readable status for one camera observation."""
     if brightness < 24 and not face_visible:
         return 'Camera connected · image too dark for tracking'
     if not face_visible:
@@ -20,13 +22,17 @@ class CameraHealth:
     sensor, or room lighting. Only aggregate numbers leave this object.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
+        self.blank_since: float | None = None
+
+    def reset(self) -> None:
+        """Forget any blank-feed streak."""
         self.blank_since = None
 
-    def reset(self):
-        self.blank_since = None
-
-    def observe(self, frame, features, blink=False, now=None):
+    def observe(
+        self, frame: Any, features: Any, blink: bool = False, now: float | None = None
+    ) -> dict[str, Any]:
+        """Summarize one frame as numbers and text only."""
         now = time.monotonic() if now is None else now
         # A small luminance sample avoids processing another HD image just for
         # diagnostics. Channel averaging excludes constant color from detail.

@@ -4,20 +4,30 @@ Avoids the upstream 20-frame moving average and per-frame model-fitting threads.
 Calibration fits once, then evaluates on four held-out locations.
 """
 
+import contextlib
 import json
 import math
+import stat
 import sys
 import time
 from importlib.metadata import version
+from pathlib import Path
+from typing import Any, cast
 
-from eyecursor.calibration import write_profile
+from eyecursor.calibration import PROFILE_MAX_AGE, quarantine_profile, write_profile
+
+EYEGESTURES_VERSION = '3.2.4'
+MEDIAPIPE_VERSION = '0.10.21'
+# Profiles are bound to the exact vision stack: a MediaPipe change moves landmarks.
+ADAPTER_ID = f'eyegestures-{EYEGESTURES_VERSION}-mediapipe-{MEDIAPIPE_VERSION}-iris-v3'
+CLOCK_SKEW = 300  # seconds a profile's timestamp may lead this clock
 
 
-def iris_features(landmarks):
+def iris_features(landmarks: Any) -> list[float] | None:
     """Eye-relative iris coordinates, invariant to translation, scale, and roll."""
     if len(landmarks) < 478:
         return None
-    values = []
+    values: list[float] = []
     for first, second, iris in ((33, 133, 468), (263, 362, 473)):
         a, b, pupil = landmarks[first], landmarks[second], landmarks[iris]
         dx, dy = float(b[0] - a[0]), float(b[1] - a[1])
@@ -30,11 +40,11 @@ def iris_features(landmarks):
     return values if all(math.isfinite(v) and abs(v) <= 1 for v in values) else None
 
 
-def eye_openness(landmarks):
+def eye_openness(landmarks: Any) -> list[float] | None:
     """Dimensionless lid opening; remains valid when the head rolls."""
     if len(landmarks) < 478:
         return None
-    result = []
+    result: list[float] = []
     for first, second, upper, lower in ((33, 133, 159, 145), (263, 362, 386, 374)):
         a, b, u, low = (landmarks[index] for index in (first, second, upper, lower))
         width = math.hypot(float(b[0] - a[0]), float(b[1] - a[1]))
@@ -44,8 +54,9 @@ def eye_openness(landmarks):
     return result if all(math.isfinite(v) for v in result) else None
 
 
-def vision_library():
-    if version('eyeGestures') != '3.2.4' or version('mediapipe') != '0.10.21':
+def vision_library() -> Any:
+    """Return the EyeGestures_v3 class after checking the pinned SDK versions."""
+    if version('eyeGestures') != EYEGESTURES_VERSION or version('mediapipe') != MEDIAPIPE_VERSION:
         raise RuntimeError(
             'Tracker SDK version differs from the tested adapter; reinstall project dependencies'
         )
@@ -53,43 +64,83 @@ def vision_library():
     # device enumeration can hang before any vision model is constructed.
     # The dedicated vision worker never uses audio; trigger the SDK's optional
     # ImportError fallback during this import and restore the module table afterwards.
+    modules = cast('dict[str, Any]', sys.modules)
     missing = object()
-    previous = sys.modules.get('sounddevice', missing)
-    sys.modules['sounddevice'] = None
+    previous = modules.get('sounddevice', missing)
+    modules['sounddevice'] = None
     try:
         from eyeGestures import EyeGestures_v3
 
         return EyeGestures_v3
     finally:
         if previous is missing:
-            sys.modules.pop('sounddevice', None)
+            modules.pop('sounddevice', None)
         else:
-            sys.modules['sounddevice'] = previous
+            modules['sounddevice'] = previous
+
+
+def _use_rgb_finder(gestures: Any) -> None:
+    """Swap in a finder that feeds the graph the RGB image we already converted."""
+    from eyeGestures.face import FaceFinder
+
+    class RGBFaceFinder(FaceFinder):
+        def find(self, image: Any) -> Any:
+            # This adapter converts once; feed the graph the supplied RGB image.
+            return self.mp_face_mesh.process(image)
+
+    # Build first: a failure leaves the original finder, with its open mesh, in place.
+    replacement = RGBFaceFinder(static_image_mode=False)
+    previous = gestures.finder
+    gestures.finder = replacement
+    previous.mp_face_mesh.close()
+
+
+def _build_gestures() -> Any:
+    """Construct one EyeGestures instance with its single owned MediaPipe mesh."""
+    gestures = vision_library()(calibration_radius=1000)
+    try:
+        _use_rgb_finder(gestures)
+    except BaseException:
+        with contextlib.suppress(Exception):
+            gestures.finder.mp_face_mesh.close()
+        raise
+    return gestures
+
+
+class ProfileError(ValueError):
+    """A saved profile that must not be used; ``expired`` marks plain old age."""
+
+    def __init__(self, message: str, expired: bool = False) -> None:
+        super().__init__(message)
+        self.expired = expired
+
+
+class _NumericModel:
+    def __init__(self, mean: Any, scale: Any, coef: Any, intercept: Any) -> None:
+        self.mean, self.scale, self.coef, self.intercept = mean, scale, coef, intercept
+
+    def predict(self, values: Any) -> Any:
+        return ((values - self.mean) / self.scale) @ self.coef.T + self.intercept
 
 
 class FaceTracker:
-    def __init__(self):
+    """Per-frame gaze features and the calibrated screen-position model."""
+
+    model: Any = None
+    uncertainty: float = 80.0
+    profile_problem: str | None = None
+    _closed = False
+
+    def __init__(self) -> None:
         import numpy as np
 
-        EyeGestures_v3 = vision_library()
         self.np = np
-        self.gestures = EyeGestures_v3(calibration_radius=1000)
+        self.gestures = _build_gestures()
         self.model = None
         self.uncertainty = 80.0
-        self._video_tracking()
 
-    def _video_tracking(self):
-        from eyeGestures.face import FaceFinder
-
-        class RGBFaceFinder(FaceFinder):
-            def find(self, image):
-                # This adapter converts once; feed the graph the supplied RGB image.
-                return self.mp_face_mesh.process(image)
-
-        self.gestures.finder.mp_face_mesh.close()
-        self.gestures.finder = RGBFaceFinder(static_image_mode=False)
-
-    def features(self, frame):
+    def features(self, frame: Any) -> tuple[Any, bool]:
+        """Feature vector and blink flag for one BGR frame; ``(None, False)`` without a face."""
         try:
             if frame is None or frame.ndim != 3 or frame.shape[2] != 3:
                 return None, False
@@ -133,17 +184,24 @@ class FaceTracker:
         except (TypeError, ValueError, AttributeError, IndexError):
             return None, False
 
-    def reset(self):
-        self.close()
-        EyeGestures_v3 = vision_library()
-        self.gestures = EyeGestures_v3(calibration_radius=1000)
-        self._video_tracking()
-        self.model = None
+    def reset(self) -> None:
+        """Replace the vision graph and drop the model; a failure keeps the old graph usable."""
+        fresh = _build_gestures()
+        previous, was_closed = self.gestures, self._closed
+        self.gestures, self.model, self._closed = fresh, None, False
+        if not was_closed:
+            with contextlib.suppress(Exception):
+                previous.finder.mp_face_mesh.close()
 
-    def close(self):
+    def close(self) -> None:
+        """Release the vision graph; safe to call repeatedly."""
+        if self._closed:
+            return
+        self._closed = True
         self.gestures.finder.mp_face_mesh.close()
 
-    def fit(self, features, labels):
+    def fit(self, features: Any, labels: Any) -> None:
+        """Fit the screen-position model on calibration samples."""
         from sklearn.linear_model import Ridge
         from sklearn.pipeline import make_pipeline
         from sklearn.preprocessing import StandardScaler
@@ -151,13 +209,15 @@ class FaceTracker:
         self.model = make_pipeline(StandardScaler(), Ridge(alpha=10.0))
         self.model.fit(self.np.asarray(features), self.np.asarray(labels))
 
-    def predict(self, features):
+    def predict(self, features: Any) -> Any:
+        """Screen position for a feature vector, or None."""
         if self.model is None or features is None:
             return None
         prediction = self.model.predict(features.reshape(1, -1))[0]
         return prediction if self.np.isfinite(prediction).all() else None
 
-    def validate(self, errors):
+    def validate(self, errors: Any) -> dict[str, Any]:
+        """Check held-out errors; raises ValueError (and clears the model) when too large."""
         distances = self.np.linalg.norm(self.np.asarray(errors), axis=1)
         if len(distances) < 80 or not self.np.isfinite(distances).all():
             raise ValueError('Not enough valid validation samples')
@@ -174,13 +234,17 @@ class FaceTracker:
             'validation_samples': len(distances),
         }
 
-    def save(self, path, identity, quality):
-        scaler, ridge = self.model.steps[0][1], self.model.steps[1][1]
+    def save(self, path: str | Path, identity: dict[str, Any], quality: dict[str, Any]) -> None:
+        """Write the fitted model as a numbers-only profile; raises OSError or ValueError."""
+        steps = getattr(self.model, 'steps', None)
+        if steps is None:
+            raise ValueError('No fitted model to save')
+        scaler, ridge = steps[0][1], steps[1][1]
         write_profile(
             path,
             {
                 'version': 1,
-                'adapter': 'eyegestures-3.2.4-iris-v3',
+                'adapter': ADAPTER_ID,
                 'identity': identity,
                 'created': time.time(),
                 'quality': quality,
@@ -194,53 +258,82 @@ class FaceTracker:
             },
         )
 
-    def load(self, path, identity):
+    def load(self, path: str | Path, identity: dict[str, Any], now: float | None = None) -> bool:
+        """Adopt a saved profile if it is valid for ``identity``.
+
+        A missing file is normal. Any other unusable profile is set aside so it is not
+        retried on every start, and ``profile_problem`` explains why.
+        """
+        path = Path(path)
         self.model = None
+        self.profile_problem = None
         try:
-            if path.stat().st_size > 1048576:
-                return False
-            data = json.loads(path.read_text())
-            if (
-                data['version'] != 1
-                or data['adapter'] != 'eyegestures-3.2.4-iris-v3'
-                or data['identity'] != identity
-            ):
-                return False
-            if time.time() - data['created'] > 7 * 86400:
-                return False
-            np = self.np
-            mean, scale = np.array(data['mean']), np.array(data['scale'])
-            coef, intercept = np.array(data['coef']), np.array(data['intercept'])
-            if (
-                mean.ndim != 1
-                or scale.shape != mean.shape
-                or coef.shape != (2, len(mean))
-                or intercept.shape != (2,)
-                or len(mean) != 10
-                or (scale <= 0).any()
-                or not all(np.isfinite(a).all() for a in (mean, scale, coef, intercept))
-                or not 48 <= data['uncertainty'] <= 160
-            ):
-                return False
-
-            class NumericModel:
-                def predict(self, values):
-                    return ((values - mean) / scale) @ coef.T + intercept
-
-            self.model = NumericModel()
-            self.uncertainty = float(data['uncertainty'])
-            head, size = np.array(data['head_position']), np.array(data['head_size'])
-            if (
-                head.shape != (1, 2)
-                or size.shape != (1, 2)
-                or not np.isfinite(head).all()
-                or not np.isfinite(size).all()
-                or (size <= 0).any()
-            ):
-                self.model = None
-                return False
-            self.gestures.starting_head_position, self.gestures.starting_size = head, size
-            return True
-        except (OSError, ValueError, KeyError, TypeError):
-            self.model = None
+            self._adopt(path, identity, time.time() if now is None else now)
+        except FileNotFoundError:
             return False
+        except ProfileError as exc:
+            self._reject(path, str(exc), exc.expired)
+        except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+            self._reject(path, 'could not be understood')
+        except OSError:
+            self.profile_problem = 'Saved calibration could not be read · calibrate again'
+        else:
+            return True
+        self.model = None
+        return False
+
+    def _reject(self, path: Path, reason: str, expired: bool = False) -> None:
+        quarantine_profile(path, delete=expired)
+        self.profile_problem = (
+            'Saved calibration expired · calibrate again'
+            if expired
+            else f'Saved calibration {reason} and was set aside · calibrate again'
+        )
+
+    def _adopt(self, path: Path, identity: dict[str, Any], now: float) -> None:
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 1048576:
+            raise ProfileError('is not a usable file')
+        data = json.loads(path.read_text())
+        if data['version'] != 1:
+            raise ProfileError('has an unknown version')
+        if data['adapter'] != ADAPTER_ID:
+            raise ProfileError('was made with a different tracker version')
+        if data['identity'] != identity:
+            raise ProfileError('belongs to a different camera or display')
+        created = data['created']
+        if isinstance(created, bool) or not isinstance(created, (int, float)):
+            raise ProfileError('has no creation time')
+        if not math.isfinite(created) or created - now > CLOCK_SKEW:
+            raise ProfileError('has an invalid creation time')
+        if now - created > PROFILE_MAX_AGE:
+            raise ProfileError('expired', expired=True)
+        np = self.np
+        mean = np.array(data['mean'], dtype=float)
+        scale = np.array(data['scale'], dtype=float)
+        coef = np.array(data['coef'], dtype=float)
+        intercept = np.array(data['intercept'], dtype=float)
+        head = np.array(data['head_position'], dtype=float)
+        size = np.array(data['head_size'], dtype=float)
+        uncertainty = data['uncertainty']
+        if (
+            mean.ndim != 1
+            or scale.shape != mean.shape
+            or coef.shape != (2, len(mean))
+            or intercept.shape != (2,)
+            or len(mean) != 10
+            or (scale <= 0).any()
+            or not all(np.isfinite(a).all() for a in (mean, scale, coef, intercept))
+            or isinstance(uncertainty, bool)
+            or not 48 <= uncertainty <= 160
+            or head.shape != (1, 2)
+            or size.shape != (1, 2)
+            or not np.isfinite(head).all()
+            or not np.isfinite(size).all()
+            or (size <= 0).any()
+        ):
+            raise ProfileError('has invalid numbers')
+        # Every check passed; only now change tracker state.
+        self.model = _NumericModel(mean, scale, coef, intercept)
+        self.uncertainty = float(uncertainty)
+        self.gestures.starting_head_position, self.gestures.starting_size = head, size

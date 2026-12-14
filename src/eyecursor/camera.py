@@ -2,38 +2,85 @@
 
 import threading
 import time
+from pathlib import Path
+from typing import Any
+
+Snapshot = tuple[Any, float, int]
+
+
+def stable_device_id(
+    index: int, dev_root: str | Path = '/dev', v4l_root: str | Path = '/dev/v4l'
+) -> str:
+    """Name a camera by hardware: its by-id entry, else by-path, else its index.
+
+    OpenCV addresses devices as ``/dev/video<index>``, and that number changes with
+    plug order. The ``/dev/v4l`` symlinks follow the device instead.
+    """
+    try:
+        node = (Path(dev_root) / f'video{index}').resolve(strict=True)
+    except OSError:
+        return f'index:{index}'
+    for kind in ('by-id', 'by-path'):
+        try:
+            entries = sorted((Path(v4l_root) / kind).iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.resolve(strict=True) == node:
+                    return f'{kind}:{entry.name}'
+            except OSError:
+                continue
+    return f'index:{index}'
 
 
 class Camera:
-    def __init__(self, camera_index=0):
+    """Latest-frame camera reader running in its own thread."""
+
+    def __init__(
+        self, camera_index: int = 0, start_timeout: float = 10.0, stop_timeout: float = 3.0
+    ) -> None:
         self.camera_index = camera_index
-        self.latest = None
+        self.start_timeout = start_timeout
+        self.stop_timeout = stop_timeout
+        self.latest: Snapshot | None = None
         self.sequence = 0
         self.error = ''
-        self.fps = 0
+        self.fps = 0.0
         self.lock = threading.Lock()
         self.ready = threading.Event()
         self.stop_event = threading.Event()
-        self.thread = None
+        self.thread: threading.Thread | None = None
+        self._release_lock = threading.Lock()
+        self._released = False
 
-    def start(self):
+    def start(self) -> None:
+        """Open the device and wait for the first frame; raises RuntimeError on failure."""
         self.thread = threading.Thread(target=self._capture, name='eyecursor-camera', daemon=True)
         self.thread.start()
-        if not self.ready.wait(5) or self.error:
+        if not self.ready.wait(self.start_timeout) or self.error:
             raise RuntimeError(self.error or 'Camera did not respond')
 
-    def _capture(self):
-        import cv2
+    def _release(self, capture: Any) -> None:
+        """Release the device once, however many exit paths reach here."""
+        with self._release_lock:
+            if self._released:
+                return
+            self._released = True
+        capture.release()
 
-        capture = (
-            cv2.VideoCapture(self.camera_index, cv2.CAP_V4L2)
-            if hasattr(cv2, 'CAP_V4L2')
-            else cv2.VideoCapture(self.camera_index)
-        )
+    def _capture(self) -> None:
+        capture: Any = None
         try:
+            import cv2
+
+            capture = (
+                cv2.VideoCapture(self.camera_index, cv2.CAP_V4L2)
+                if hasattr(cv2, 'CAP_V4L2')
+                else cv2.VideoCapture(self.camera_index)
+            )
             if not capture.isOpened():
                 self.error = f'Camera {self.camera_index} unavailable'
-                self.ready.set()
                 return
             # Request the camera's compressed HD mode before dimensions; uncompressed
             # 720p on this UVC device is limited to 10 fps. Unsupported setters safely
@@ -55,7 +102,7 @@ class Camera:
                 if not ok:
                     with self.lock:
                         self.latest = None
-                        self.fps = 0
+                        self.fps = 0.0
                     failures += 1
                     if failures >= 20:
                         self.error = (
@@ -73,20 +120,26 @@ class Camera:
                 self.ready.set()
         except Exception as exc:
             self.error = f'Camera feed stopped: {type(exc).__name__}'
-            with self.lock:
-                self.latest = None
         finally:
-            capture.release()
-            with self.lock:
-                self.latest = None
-                self.fps = 0
-            self.ready.set()
+            try:
+                if capture is not None:
+                    self._release(capture)
+            finally:
+                with self.lock:
+                    self.latest = None
+                    self.fps = 0.0
+                self.ready.set()
 
-    def snapshot(self):
+    def snapshot(self) -> Snapshot | None:
+        """The newest frame as ``(frame, monotonic_time, sequence)``, or None."""
         with self.lock:
             return self.latest
 
-    def stop(self):
+    def stop(self) -> bool:
+        """Ask the capture thread to finish; True when it ended (and released) in time."""
         self.stop_event.set()
-        if self.thread:
-            self.thread.join(timeout=2)
+        thread = self.thread
+        if thread is None or thread is threading.current_thread():
+            return True
+        thread.join(timeout=self.stop_timeout)
+        return not thread.is_alive()

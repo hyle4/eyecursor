@@ -1,17 +1,26 @@
 import json
 import sys
 import tempfile
+import time
 import unittest
+from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 try:
     import numpy as np
 except ImportError:
     np = None
 
-from eyecursor.tracker import FaceTracker, eye_openness, iris_features, vision_library
+from eyecursor import tracker as tracker_module
+from eyecursor.tracker import (
+    ADAPTER_ID,
+    FaceTracker,
+    eye_openness,
+    iris_features,
+    vision_library,
+)
 
 
 class IrisTests(unittest.TestCase):
@@ -105,9 +114,182 @@ class NumericTrackerTests(unittest.TestCase):
             path.write_text(json.dumps(data))
             self.assertFalse(self.tracker.load(path, {'camera': 0}))
 
+    def saved_profile(self, directory, identity=None):
+        identity = identity or {'camera': 0}
+        self.tracker.fit(self.features, self.labels)
+        path = Path(directory) / 'abcdef012345abcdef012345.json'
+        self.tracker.save(path, identity, self.tracker.validate([(10, 10)] * 80))
+        return path, identity
+
+    def reloaded(self, path, identity, now=None):
+        restored = object.__new__(FaceTracker)
+        restored.np = np
+        restored.model = None
+        restored.gestures = SimpleNamespace()
+        return restored, restored.load(path, identity, now)
+
+    def edit(self, path, **changes):
+        data = json.loads(path.read_text())
+        data.update(changes)
+        path.write_text(json.dumps(data))
+
+    def test_adapter_id_names_the_mediapipe_version(self):
+        self.assertIn(version('mediapipe'), ADAPTER_ID)
+        self.assertNotEqual(ADAPTER_ID, 'eyegestures-3.2.4-iris-v3')
+
+    def test_profile_from_an_older_mediapipe_is_invalidated_and_set_aside(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, identity = self.saved_profile(directory)
+            self.edit(path, adapter='eyegestures-3.2.4-iris-v3')
+            restored, loaded = self.reloaded(path, identity)
+            self.assertFalse(loaded)
+            self.assertIsNone(restored.model)
+            self.assertIn('calibrate again', restored.profile_problem)
+            self.assertFalse(path.exists())
+            self.assertTrue(path.with_suffix('.invalid').exists())
+
+    def test_missing_profile_is_normal_and_silent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            restored, loaded = self.reloaded(Path(directory) / 'none.json', {'camera': 0})
+            self.assertFalse(loaded)
+            self.assertIsNone(restored.profile_problem)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_unusable_profiles_are_quarantined_once_not_retried_every_start(self):
+        bad_documents = ('{not json', '[1, 2]', '7', 'null', '[' * 20000, '{"version": 1}')
+        for text in bad_documents:
+            with self.subTest(text=text[:20]), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'p.json'
+                path.write_text(text)
+                restored, loaded = self.reloaded(path, {'camera': 0})
+                self.assertFalse(loaded)
+                self.assertIn('calibrate again', restored.profile_problem)
+                self.assertFalse(path.exists())
+                self.assertTrue(path.with_suffix('.invalid').exists())
+                # The next start finds nothing and stays quiet.
+                again, loaded = self.reloaded(path, {'camera': 0})
+                self.assertFalse(loaded)
+                self.assertIsNone(again.profile_problem)
+
+    def test_profile_for_another_device_or_display_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, _ = self.saved_profile(directory, {'camera': 0, 'device': 'by-id:a'})
+            restored, loaded = self.reloaded(path, {'camera': 0, 'device': 'by-id:b'})
+            self.assertFalse(loaded)
+            self.assertIn('different camera or display', restored.profile_problem)
+            self.assertFalse(path.exists())
+
+    def test_expired_profile_is_deleted_not_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, identity = self.saved_profile(directory)
+            restored, loaded = self.reloaded(path, identity, now=time.time() + 8 * 86400)
+            self.assertFalse(loaded)
+            self.assertIn('expired', restored.profile_problem)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_profile_created_in_the_future_is_rejected_but_small_skew_is_allowed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, identity = self.saved_profile(directory)
+            self.edit(path, created=time.time() + 120)
+            self.assertTrue(self.reloaded(path, identity)[1])
+            self.edit(path, created=time.time() + 3600)
+            restored, loaded = self.reloaded(path, identity)
+            self.assertFalse(loaded)
+            self.assertIsNone(restored.model)
+            self.assertTrue(path.with_suffix('.invalid').exists())
+
+    def test_non_numeric_or_nonfinite_creation_time_is_rejected(self):
+        for created in ('now', None, True, float('nan'), float('inf')):
+            with self.subTest(created=created), tempfile.TemporaryDirectory() as directory:
+                path, identity = self.saved_profile(directory)
+                self.edit(path, created=created)
+                self.assertFalse(self.reloaded(path, identity)[1])
+
+    def test_rejected_profile_leaves_no_partial_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, identity = self.saved_profile(directory)
+            self.edit(path, head_size=[[0.0, 1.0]])
+            restored = object.__new__(FaceTracker)
+            restored.np = np
+            restored.gestures = SimpleNamespace(starting_size='unchanged')
+            self.assertFalse(restored.load(path, identity))
+            self.assertIsNone(restored.model)
+            self.assertEqual(restored.gestures.starting_size, 'unchanged')
+
+    def test_saving_without_a_model_is_a_value_error(self):
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(ValueError):
+            self.tracker.save(Path(directory) / 'p.json', {}, {})
+
     def test_features_reject_invalid_landmarks(self):
         self.tracker.gestures.getLandmarks = lambda _: (np.array([[float('nan'), 1]]), False, None)
         self.assertEqual(self.tracker.features(None), (None, False))
+
+
+def fake_gestures():
+    return SimpleNamespace(finder=SimpleNamespace(mp_face_mesh=Mock()))
+
+
+class ResetAndCloseTests(unittest.TestCase):
+    def make(self):
+        tracker = object.__new__(FaceTracker)
+        tracker.gestures = fake_gestures()
+        tracker.model = object()
+        return tracker
+
+    def test_close_is_idempotent(self):
+        tracker = self.make()
+        mesh = tracker.gestures.finder.mp_face_mesh
+        tracker.close()
+        tracker.close()
+        mesh.close.assert_called_once()
+
+    def test_failed_reset_keeps_a_consistent_tracker_and_closes_once(self):
+        tracker = self.make()
+        old, model = tracker.gestures, tracker.model
+        with (
+            patch.object(tracker_module, '_build_gestures', side_effect=RuntimeError('boom')),
+            self.assertRaisesRegex(RuntimeError, 'boom'),
+        ):
+            tracker.reset()
+        self.assertIs(tracker.gestures, old)
+        self.assertIs(tracker.model, model)
+        old.finder.mp_face_mesh.close.assert_not_called()
+        tracker.close()
+        tracker.close()
+        old.finder.mp_face_mesh.close.assert_called_once()
+
+    def test_successful_reset_closes_the_old_graph_once_and_adopts_the_new_one(self):
+        tracker = self.make()
+        old, fresh = tracker.gestures, fake_gestures()
+        with patch.object(tracker_module, '_build_gestures', return_value=fresh):
+            tracker.reset()
+        self.assertIs(tracker.gestures, fresh)
+        self.assertIsNone(tracker.model)
+        old.finder.mp_face_mesh.close.assert_called_once()
+        tracker.close()
+        tracker.close()
+        fresh.finder.mp_face_mesh.close.assert_called_once()
+
+    def test_reset_after_close_does_not_close_the_old_graph_again(self):
+        tracker = self.make()
+        old, fresh = tracker.gestures, fake_gestures()
+        tracker.close()
+        with patch.object(tracker_module, '_build_gestures', return_value=fresh):
+            tracker.reset()
+        old.finder.mp_face_mesh.close.assert_called_once()
+        tracker.close()
+        fresh.finder.mp_face_mesh.close.assert_called_once()
+
+    def test_failed_finder_swap_closes_the_half_built_graph(self):
+        gestures = fake_gestures()
+        library = Mock(return_value=gestures)
+        with (
+            patch.object(tracker_module, 'vision_library', return_value=library),
+            patch.object(tracker_module, '_use_rgb_finder', side_effect=RuntimeError('no finder')),
+            self.assertRaisesRegex(RuntimeError, 'no finder'),
+        ):
+            tracker_module._build_gestures()
+        gestures.finder.mp_face_mesh.close.assert_called_once()
 
 
 @unittest.skipIf(np is None, 'Numeric packages unavailable')

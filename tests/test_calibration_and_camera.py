@@ -1,9 +1,25 @@
 import json
+import math
+import os
+import stat
+import sys
 import tempfile
+import threading
+import time
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
-from eyecursor.calibration import CalibrationSession, profile_path, write_profile
-from eyecursor.filters import PointSmoother
+from eyecursor.calibration import (
+    CalibrationSession,
+    profile_path,
+    prune_profiles,
+    quarantine_profile,
+    write_profile,
+)
+from eyecursor.camera import Camera, stable_device_id
+from eyecursor.filters import OneEuroFilter, PointSmoother
 
 
 class FilterTests(unittest.TestCase):
@@ -17,6 +33,46 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(smoother.filter_x.beta, 0.001)
         self.assertEqual(smoother.filter_y.beta, 0.002)
         self.assertEqual(smoother.update(11, (900, 400)), (900, 400))
+
+    def test_invalid_parameters_are_rejected_everywhere(self):
+        bad_cutoffs = (0, -1, math.nan, math.inf, -math.inf, True, '4', None)
+        for value in bad_cutoffs:
+            with self.subTest(cutoff=value):
+                with self.assertRaises(ValueError):
+                    PointSmoother(value, 0.5, 1000, 500)
+                with self.assertRaises(ValueError):
+                    OneEuroFilter(0, 0, min_cutoff=value)
+                with self.assertRaises(ValueError):
+                    OneEuroFilter(0, 0, d_cutoff=value)
+        for value in (-0.1, math.nan, math.inf, True, '1'):
+            with self.subTest(beta=value):
+                with self.assertRaises(ValueError):
+                    PointSmoother(1, value, 1000, 500)
+                with self.assertRaises(ValueError):
+                    OneEuroFilter(0, 0, beta=value)
+        with self.assertRaises(ValueError):
+            PointSmoother(1, 0.5, 0, 500)
+
+    def test_invalid_configure_changes_nothing(self):
+        smoother = PointSmoother(2, 0.5, 1000, 500, asymmetric=False)
+        smoother.update(10, (100, 100))
+        for cutoff, beta in ((0, None), (-3, 1), (math.nan, None), (5, -1), (5, math.inf)):
+            with self.subTest(cutoff=cutoff, beta=beta):
+                with self.assertRaises(ValueError):
+                    smoother.configure(cutoff, beta)
+                self.assertEqual((smoother.min_cutoff, smoother.beta), (2, 0.5))
+                self.assertEqual(smoother.filter_x.min_cutoff, 2)
+        smoother.configure(beta=0)
+        self.assertEqual(smoother.beta, 0)
+
+    def test_filter_ignores_nonfinite_samples_and_times(self):
+        smoother = PointSmoother(1, 0.5, 1000, 500)
+        smoother.update(1, (100, 100))
+        x, y = smoother.update(1.01, (math.nan, math.inf))
+        self.assertEqual((x, y), (100, 100))
+        x, y = smoother.update(1.02, (110, 110))
+        self.assertTrue(math.isfinite(x) and math.isfinite(y))
+        self.assertTrue(math.isfinite(smoother.filter_x(math.nan, 5)))
 
 
 class CalibrationTests(unittest.TestCase):
@@ -63,8 +119,155 @@ class CalibrationTests(unittest.TestCase):
             write_profile(path, {'version': 1, 'mean': [1, 2]})
             self.assertEqual(json.loads(path.read_text())['mean'], [1, 2])
 
+    def test_profiles_live_in_a_private_directory_with_private_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'state' / 'profiles' / 'p.json'
+            write_profile(path, {'version': 1})
+            self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(os.listdir(path.parent), ['p.json'])
+
+    def test_directory_left_open_by_an_older_version_is_tightened(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root) / 'profiles'
+            directory.mkdir(mode=0o755)
+            directory.chmod(0o755)
+            write_profile(directory / 'p.json', {'version': 1})
+            self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+
+    def test_failed_write_leaves_no_temporary_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'p.json'
+            with self.assertRaises(ValueError):
+                write_profile(path, {'bad': math.nan})
+            self.assertEqual(os.listdir(root), [])
+
+    def test_quarantine_renames_or_deletes_and_tolerates_missing_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'p.json'
+            path.write_text('{}')
+            self.assertTrue(quarantine_profile(path))
+            self.assertFalse(path.exists())
+            self.assertTrue((Path(root) / 'p.invalid').exists())
+            self.assertFalse(quarantine_profile(path))
+            path.write_text('{}')
+            self.assertTrue(quarantine_profile(path, delete=True))
+            self.assertEqual(sorted(os.listdir(root)), ['p.invalid'])
+
+    def test_prune_removes_only_old_profile_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            old = Path(root) / ('a' * 24 + '.json')
+            invalid = Path(root) / ('b' * 24 + '.invalid')
+            fresh = Path(root) / ('c' * 24 + '.json')
+            other = Path(root) / 'notes.txt'
+            for item in (old, invalid, fresh, other):
+                item.write_text('x')
+            stale = time.time() - 8 * 86400
+            for item in (old, invalid, other):
+                os.utime(item, (stale, stale))
+            self.assertEqual(prune_profiles(root), 2)
+            self.assertEqual(sorted(os.listdir(root)), [fresh.name, 'notes.txt'])
+            self.assertEqual(prune_profiles(Path(root) / 'missing'), 0)
+
+
+class DeviceIdentityTests(unittest.TestCase):
+    def layout(self, root):
+        dev = Path(root) / 'dev'
+        for name in ('video0', 'video1', 'video2'):
+            (dev / name).parent.mkdir(parents=True, exist_ok=True)
+            (dev / name).write_text('')
+        by_id, by_path = dev / 'v4l' / 'by-id', dev / 'v4l' / 'by-path'
+        by_id.mkdir(parents=True)
+        by_path.mkdir(parents=True)
+        (by_id / 'usb-Cam_1234-video-index0').symlink_to('../../video0')
+        (by_id / 'usb-Cam_1234-video-index1').symlink_to('../../video1')
+        (by_path / 'pci-0000:00:14.0-usb-0:2:1.0-video-index0').symlink_to('../../video0')
+        (by_path / 'pci-0000:00:14.0-usb-0:3:1.0-video-index0').symlink_to('../../video2')
+        return dev
+
+    def test_prefers_by_id_then_by_path_then_index(self):
+        with tempfile.TemporaryDirectory() as root:
+            dev = self.layout(root)
+            args = (dev, dev / 'v4l')
+            self.assertEqual(stable_device_id(0, *args), 'by-id:usb-Cam_1234-video-index0')
+            self.assertEqual(stable_device_id(1, *args), 'by-id:usb-Cam_1234-video-index1')
+            self.assertEqual(
+                stable_device_id(2, *args), 'by-path:pci-0000:00:14.0-usb-0:3:1.0-video-index0'
+            )
+            self.assertEqual(stable_device_id(7, *args), 'index:7')
+            self.assertEqual(stable_device_id(0, Path(root) / 'none', dev / 'v4l'), 'index:0')
+
+    def test_replugged_camera_keeps_identity_when_its_index_moves(self):
+        with tempfile.TemporaryDirectory() as root:
+            dev = self.layout(root)
+            before = stable_device_id(0, dev, dev / 'v4l')
+            link = dev / 'v4l' / 'by-id' / 'usb-Cam_1234-video-index0'
+            link.unlink()
+            link.symlink_to('../../video2')
+            self.assertEqual(stable_device_id(2, dev, dev / 'v4l'), before)
+            self.assertNotEqual(stable_device_id(0, dev, dev / 'v4l'), before)
+
 
 class CameraFreshnessTests(unittest.TestCase):
+    def test_timeouts_are_constructor_parameters_with_a_safe_default(self):
+        camera = Camera()
+        self.assertGreaterEqual(camera.start_timeout, 10)
+        self.assertGreaterEqual(camera.stop_timeout, 2)
+        custom = Camera(2, start_timeout=0.5, stop_timeout=0.25)
+        self.assertEqual((custom.start_timeout, custom.stop_timeout), (0.5, 0.25))
+
+    def test_slow_open_times_out_and_stop_reports_a_thread_that_is_still_alive(self):
+        gate = threading.Event()
+        device = Mock()
+        device.isOpened.return_value = True
+        device.read.side_effect = lambda: (gate.wait(10), (False, None))[1]
+        api = SimpleNamespace(VideoCapture=lambda _: device, CAP_PROP_BUFFERSIZE=38)
+        camera = Camera(start_timeout=0.05, stop_timeout=0.05)
+        with patch.dict(sys.modules, {'cv2': api}):
+            with self.assertRaisesRegex(RuntimeError, 'did not respond'):
+                camera.start()
+            self.assertFalse(camera.stop())
+            device.release.assert_not_called()
+            gate.set()
+            camera.stop_timeout = 5
+            self.assertTrue(camera.stop())
+            self.assertTrue(camera.stop())
+        device.release.assert_called_once()
+
+    def test_stop_before_start_and_after_clean_exit_report_success(self):
+        self.assertTrue(Camera().stop())
+        camera = Camera()
+        device = Mock()
+        device.isOpened.return_value = True
+        device.read.return_value = (True, 'frame')
+        api = SimpleNamespace(VideoCapture=lambda _: device, CAP_PROP_BUFFERSIZE=38)
+        with patch.dict(sys.modules, {'cv2': api}):
+            camera.start()
+            self.assertTrue(camera.stop())
+            self.assertTrue(camera.stop())
+        device.release.assert_called_once()
+        self.assertIsNone(camera.snapshot())
+
+    def test_capture_constructor_failure_fails_fast_and_cleanly(self):
+        def broken(_):
+            raise RuntimeError('driver exploded')
+
+        api = SimpleNamespace(VideoCapture=broken, CAP_PROP_BUFFERSIZE=38)
+        camera = Camera(start_timeout=5)
+        started = time.monotonic()
+        with patch.dict(sys.modules, {'cv2': api}):
+            with self.assertRaisesRegex(RuntimeError, 'Camera feed stopped'):
+                camera.start()
+            self.assertTrue(camera.stop())
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_release_runs_exactly_once_even_when_requested_twice(self):
+        camera = Camera()
+        device = Mock()
+        camera._release(device)
+        camera._release(device)
+        device.release.assert_called_once()
+
     def test_camera_that_never_delivers_frames_exits_and_reports_failure(self):
         import sys
         from types import SimpleNamespace

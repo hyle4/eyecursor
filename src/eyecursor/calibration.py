@@ -3,11 +3,18 @@
 import hashlib
 import json
 import os
+import re
+import stat
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from eyecursor import paths
+
+PROFILE_MAX_AGE = 7 * 86400
+PROFILE_NAME = re.compile(r'[0-9a-f]{24}\.(json|invalid)')
 
 TRAIN_POINTS = ((0.5, 0.5), (0.15, 0.15), (0.85, 0.15), (0.85, 0.85), (0.15, 0.85))
 CHECK_POINTS = ((0.5, 0.15), (0.85, 0.5), (0.5, 0.85), (0.15, 0.5))
@@ -15,6 +22,8 @@ CHECK_POINTS = ((0.5, 0.15), (0.85, 0.5), (0.5, 0.85), (0.15, 0.5))
 
 @dataclass
 class CalibrationProgress:
+    """Progress snapshot sent to the calibration overlay."""
+
     phase: str
     point: tuple[float, float]
     completed: int
@@ -24,19 +33,23 @@ class CalibrationProgress:
 
 
 class CalibrationSession:
-    def __init__(self, width, height):
+    """Nine-point sequence: five training points, then four held-out validation points."""
+
+    def __init__(self, width: float, height: float) -> None:
         self.width, self.height = width, height
         self.index = 0
-        self.features, self.labels, self.errors = [], [], []
+        self.features: list[Any] = []
+        self.labels: list[tuple[float, float]] = []
+        self.errors: list[tuple[float, float]] = []
         self.count = 0
-        self.settle_until = None
-        self.point_started = None
+        self.settle_until: float | None = None
+        self.point_started: float | None = None
         self.paused = False
         self.failed = False
         self.complete = False
 
     @property
-    def point(self):
+    def point(self) -> tuple[float, float]:
         points = TRAIN_POINTS + CHECK_POINTS
         x, y = points[min(self.index, len(points) - 1)]
         return (
@@ -44,7 +57,7 @@ class CalibrationSession:
             max(130, min(self.height - 100, y * self.height)),
         )
 
-    def progress(self, message=None):
+    def progress(self, message: str | None = None) -> CalibrationProgress:
         return CalibrationProgress(
             'Validating' if self.index >= 5 else 'Calibrating',
             self.point,
@@ -56,7 +69,9 @@ class CalibrationSession:
             ),
         )
 
-    def collect(self, features, prediction, now, blink=False):
+    def collect(
+        self, features: Any, prediction: Any, now: float, blink: bool = False
+    ) -> str | None:
         if self.complete or self.failed or self.paused:
             return None
         if self.point_started is None:
@@ -95,21 +110,34 @@ class CalibrationSession:
             return 'validate'
         return 'advance'
 
-    def set_paused(self, value, now):
+    def set_paused(self, value: bool, now: float) -> None:
         self.paused = value
         self.point_started = now
         self.settle_until = now + 0.18
 
 
-def profile_path(identity, directory=None):
+def profile_path(identity: dict[str, Any], directory: str | Path | None = None) -> Path:
+    """Profile file for one camera, capture mode and display identity."""
     root = Path(directory) if directory else paths.profiles_dir()
     digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:24]
     return root / f'{digest}.json'
 
 
-def write_profile(path, data):
+def _private_directory(directory: Path) -> Path:
+    """Create a 0700 profile directory, tightening one that an older version left open."""
+    try:
+        info = directory.lstat()
+    except FileNotFoundError:
+        return paths.ensure_private_dir(directory)
+    if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and info.st_mode & 0o077:
+        directory.chmod(0o700)
+    return paths.ensure_private_dir(directory)
+
+
+def write_profile(path: str | Path, data: dict[str, Any]) -> None:
+    """Atomically write a 0600 profile into a private directory; raises OSError on failure."""
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    _private_directory(path.parent)
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix='.profile-')
     try:
         with os.fdopen(descriptor, 'w') as stream:
@@ -120,3 +148,40 @@ def write_profile(path, data):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def quarantine_profile(path: str | Path, delete: bool = False) -> bool:
+    """Take an unusable profile out of service: delete it, or rename it to ``<name>.invalid``."""
+    path = Path(path)
+    try:
+        if delete:
+            path.unlink()
+        else:
+            os.replace(path, path.with_suffix('.invalid'))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        try:
+            path.unlink()
+        except OSError:
+            return False
+    return True
+
+
+def prune_profiles(directory: str | Path | None = None, now: float | None = None) -> int:
+    """Delete profile and quarantine files older than the profile lifetime; returns the count."""
+    root = Path(directory) if directory else paths.profiles_dir()
+    cutoff = (time.time() if now is None else now) - PROFILE_MAX_AGE
+    removed = 0
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        try:
+            if PROFILE_NAME.fullmatch(entry.name) and entry.lstat().st_mtime < cutoff:
+                entry.unlink()
+                removed += 1
+        except OSError:
+            continue
+    return removed
