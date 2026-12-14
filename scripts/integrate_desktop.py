@@ -277,8 +277,19 @@ def strip_managed_line(data: bytes) -> bytes:
 
 
 def add_managed_line(data: bytes) -> bytes:
-    """Append the managed line, keeping whether the file ends with a line break."""
-    kept = strip_managed_line(data)
+    """Add the managed line once.
+
+    An existing managed line stays where it is (normalised, duplicates removed); otherwise the
+    line is appended, keeping whether the file ends with a line break.
+    """
+    lines = data.splitlines(keepends=True)
+    managed = [index for index, line in enumerate(lines) if _managed(line)]
+    if managed:
+        first = lines[managed[0]]
+        lines[managed[0]] = MARKER.encode() + first[len(_without_line_ending(first)) :]
+        duplicates = set(managed[1:])
+        return b''.join(line for index, line in enumerate(lines) if index not in duplicates)
+    kept = data
     if kept and kept == _without_line_ending(kept):
         return kept + b'\n' + MARKER.encode()
     return kept + MARKER.encode() + b'\n'

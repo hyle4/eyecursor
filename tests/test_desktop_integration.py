@@ -356,6 +356,21 @@ class FidelityTests(unittest.TestCase):
             self.assertTrue(box.bindings.is_symlink())
             self.assertEqual(dotfiles.read_text(), OMARCHY_BINDINGS)
 
+    def test_an_existing_managed_line_keeps_its_place(self) -> None:
+        with sandbox() as box, redirect_stdout(io.StringIO()):
+            original = (OMARCHY_BINDINGS + MARKER + '\n-- later user lines\nlocal x = 1\n').encode()
+            box.bindings.write_bytes(original)
+            self.assertIsNone(install_desktop('F7'))
+            self.assertEqual(box.bindings.read_bytes(), original)
+            self.assertEqual(box.backups(), [])
+            variant = original.replace(MARKER.encode(), b'require("hypr.eyecursor")')
+            box.bindings.write_bytes(variant + MARKER.encode() + b'\n')
+            install_desktop('F7')
+            self.assertEqual(box.bindings.read_bytes(), original)
+            self.assertEqual(main(['--uninstall']), 0)
+            remaining = OMARCHY_BINDINGS + '-- later user lines\nlocal x = 1\n'
+            self.assertEqual(box.bindings.read_text(), remaining)
+
     def test_reinstall_without_a_final_newline_is_idempotent(self) -> None:
         with sandbox() as box:
             original = b'o.bind("SUPER + X", "Example", "true")'
