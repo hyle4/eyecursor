@@ -6,7 +6,10 @@ import math
 def _number(name: str, value: object) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f'{name} must be a number')
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:  # an int too large for a float
+        raise ValueError(f'{name} must be finite') from None
     if not math.isfinite(number):
         raise ValueError(f'{name} must be finite')
     return number
@@ -72,6 +75,11 @@ class OneEuroFilter:
         cutoff = self.min_cutoff + self.beta * abs(dx_hat)
         alpha_x = self.alpha(cutoff, dt)
         x_hat = alpha_x * x + (1 - alpha_x) * self.x_prev
+        if not (math.isfinite(dx_hat) and math.isfinite(x_hat)):
+            # A jump too large for floating point: restart from this sample instead of storing
+            # an infinite derivative or a NaN position.
+            self.x_prev, self.dx_prev, self.t_prev = x, 0.0, t
+            return x
 
         # Update previous values.
         self.x_prev = x_hat
@@ -133,6 +141,8 @@ class PointSmoother:
         if self.filter_x and t - self.filter_x.t_prev > 0.25:
             self.reset()
         if self.filter_x is None or self.filter_y is None:
+            if not (math.isfinite(pt[0]) and math.isfinite(pt[1])):
+                return pt  # Never seed a stream with a bad sample.
             self.filter_x = OneEuroFilter(t, pt[0], min_cutoff=self.min_cutoff_x, beta=self.beta_x)
             self.filter_y = OneEuroFilter(t, pt[1], min_cutoff=self.min_cutoff_y, beta=self.beta_y)
             return pt

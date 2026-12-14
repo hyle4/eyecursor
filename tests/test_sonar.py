@@ -253,5 +253,30 @@ class MetricsTests(unittest.TestCase):
             self.assertEqual([p.name for p in path.parent.iterdir()], ['metrics.json'])
 
 
+class TargetParsingTests(unittest.TestCase):
+    def candidate(self, **bounds: object) -> dict[str, object]:
+        box: dict[str, object] = {'x': 1, 'y': 2, 'width': 30, 'height': 40}
+        box.update(bounds)
+        return {'identity': 'a', 'window': 'w', 'revision': '1', 'bounds': box}
+
+    def test_valid_bounds_become_floats(self) -> None:
+        target = TargetCandidate.from_dict(self.candidate())
+        self.assertEqual(target.bounds, Rect(1.0, 2.0, 30.0, 40.0))
+
+    def test_malformed_bounds_are_value_errors(self) -> None:
+        bad: list[dict[str, object]] = [
+            self.candidate(x=True),
+            self.candidate(width=10**400),
+            self.candidate(height='40'),
+            self.candidate(width=0),
+            self.candidate(y=float('nan')),
+            self.candidate(extra=1),
+            {'identity': 'a', 'window': 'w', 'revision': '1', 'bounds': [1, 2, 3, 4]},
+        ]
+        for value in bad:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                TargetCandidate.from_dict(value)
+
+
 if __name__ == '__main__':
     unittest.main()

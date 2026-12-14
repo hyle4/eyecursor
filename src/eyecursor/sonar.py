@@ -61,7 +61,20 @@ class TargetCandidate:
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> Self:
         """Build a candidate from an untrusted mapping; raises on malformed bounds."""
-        bounds = Rect(**value['bounds'])
+        raw = value['bounds']
+        if not isinstance(raw, dict) or set(raw) != {'x', 'y', 'width', 'height'}:
+            raise ValueError('Invalid target bounds')
+        try:
+            numbers = {
+                key: float(item)
+                for key, item in raw.items()
+                if isinstance(item, (int, float)) and not isinstance(item, bool)
+            }
+        except OverflowError:
+            raise ValueError('Invalid target bounds') from None
+        if len(numbers) != 4:
+            raise ValueError('Invalid target bounds')
+        bounds = Rect(**numbers)
         if not bounds.usable():
             raise ValueError('Invalid target bounds')
         return cls(
