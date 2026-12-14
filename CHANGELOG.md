@@ -123,4 +123,4 @@ a Wayland overlay and a local IPC socket.
 
 [Unreleased]: https://github.com/hyle4/eyecursor/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/hyle4/eyecursor/releases/tag/v0.3.0
-[0.2.0]: https://github.com/hyle4/eyecursor/commit/56efc77
+[0.2.0]: https://github.com/hyle4/eyecursor/commit/2fda8e5
