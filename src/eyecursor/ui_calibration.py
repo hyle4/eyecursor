@@ -1,7 +1,8 @@
 """Reusable, pauseable calibration with progress and an independent quality gate."""
-from PySide6.QtWidgets import QWidget, QPushButton, QHBoxLayout, QVBoxLayout, QLabel
-from PySide6.QtGui import QPainter, QColor, QPen, QGuiApplication
+
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 
 class CalibrationUI(QWidget):
@@ -15,7 +16,7 @@ class CalibrationUI(QWidget):
         self.screen_w, self.screen_h = screen.size().width(), screen.size().height()
         self.setWindowTitle('Eyecursor · Calibration')
         self.is_active = False
-        self.dot_x, self.dot_y = self.screen_w/2, self.screen_h/2
+        self.dot_x, self.dot_y = self.screen_w / 2, self.screen_h / 2
         self.paused = False
         self.error = ''
         layout = QVBoxLayout(self)
@@ -24,7 +25,9 @@ class CalibrationUI(QWidget):
         self.title.setWordWrap(True)
         self.title.setStyleSheet('font-size: 22px; color: #eef3f5;')
         layout.addWidget(self.title)
-        self.message = QLabel('Look toward each marker. Blink normally. Space pauses; Escape exits.')
+        self.message = QLabel(
+            'Look toward each marker. Blink normally. Space pauses; Escape exits.'
+        )
         self.message.setWordWrap(True)
         self.message.setStyleSheet('font-size: 16px; color: #b6c3cc;')
         layout.addWidget(self.message)
@@ -62,7 +65,9 @@ class CalibrationUI(QWidget):
         self.title.setText(progress['phase'])
         if not self.error:
             self.message.setText(progress['message'])
-        self.progress.setText(f"{progress['completed']} / {progress['total']} markers · {progress['samples']} samples")
+        self.progress.setText(
+            f'{progress["completed"]} / {progress["total"]} markers · {progress["samples"]} samples'
+        )
         self.update()
 
     def set_error(self, message):
@@ -95,10 +100,10 @@ class CalibrationUI(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(QPen(QColor('#b6d7eb'), 2))
         painter.setBrush(QColor('#263f50'))
-        painter.drawEllipse(int(self.dot_x)-18, int(self.dot_y)-18, 36, 36)
+        painter.drawEllipse(int(self.dot_x) - 18, int(self.dot_y) - 18, 36, 36)
         painter.setBrush(QColor('#eef3f5'))
         painter.setPen(Qt.NoPen)
-        painter.drawEllipse(int(self.dot_x)-3, int(self.dot_y)-3, 6, 6)
+        painter.drawEllipse(int(self.dot_x) - 3, int(self.dot_y) - 3, 6, 6)
 
     def close_ui(self):
         self.is_active = False

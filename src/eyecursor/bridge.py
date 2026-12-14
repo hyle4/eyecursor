@@ -1,13 +1,15 @@
 """Private, bounded, versioned local IPC between Qt, the desktop helper, and switches."""
+
 import json
 import os
-from pathlib import Path
 import queue
 import selectors
 import socket
-import struct
 import stat
+import struct
 import threading
+from pathlib import Path
+
 from eyecursor import paths
 
 PROTOCOL = 1
@@ -98,7 +100,9 @@ class Bridge:
                     client = key.fileobj
                     if client is self.server:
                         peer, _ = self.server.accept()
-                        _, uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                        _, uid, _ = struct.unpack(
+                            '3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                        )
                         if uid != os.getuid() or len(clients) >= 8:
                             peer.close()
                             continue
@@ -163,6 +167,7 @@ def command(name, path=DEFAULT_SOCKET, **values):
 
 class MemoryBridge:
     """Local playground/check transport; does not connect to desktop services."""
+
     def __init__(self):
         self.incoming = queue.Queue(maxsize=128)
         self.outgoing = queue.Queue(maxsize=64)

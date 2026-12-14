@@ -1,24 +1,44 @@
 """Validated settings with legacy migration and atomic persistence."""
+
 import json
 import math
 import os
 import re
-from pathlib import Path
 import tempfile
+from pathlib import Path
+
 from eyecursor import paths
 
 DEFAULT_CONFIG_PATH = paths.settings_path()
-DEFAULTS = {'camera_index': 0, 'smoothing_min_cutoff': 4.0, 'smoothing_beta': 0.5,
-            'dwell_time_seconds': 1.5, 'dwell_drift_tolerance': 30.0,
-            'acquisition_ms': 180, 'hysteresis_ms': 120, 'sample_age_ms': 150,
-            'acquisition_radius': 80, 'reduced_motion': True, 'high_contrast': False,
-            'scroll_interval_ms': 350,
-            'theme': 'system', 'trigger_key': 'F8', 'actuation_enabled': False, 'show_diagnostics': False}
-RANGES = {'camera_index': (0, 16), 'smoothing_min_cutoff': (0.01, 12),
-          'smoothing_beta': (0, 5), 'dwell_time_seconds': (0.3, 10),
-          'dwell_drift_tolerance': (1, 200), 'acquisition_ms': (80, 600),
-          'hysteresis_ms': (60, 400), 'sample_age_ms': (50, 200),
-          'acquisition_radius': (48, 160)}
+DEFAULTS = {
+    'camera_index': 0,
+    'smoothing_min_cutoff': 4.0,
+    'smoothing_beta': 0.5,
+    'dwell_time_seconds': 1.5,
+    'dwell_drift_tolerance': 30.0,
+    'acquisition_ms': 180,
+    'hysteresis_ms': 120,
+    'sample_age_ms': 150,
+    'acquisition_radius': 80,
+    'reduced_motion': True,
+    'high_contrast': False,
+    'scroll_interval_ms': 350,
+    'theme': 'system',
+    'trigger_key': 'F8',
+    'actuation_enabled': False,
+    'show_diagnostics': False,
+}
+RANGES = {
+    'camera_index': (0, 16),
+    'smoothing_min_cutoff': (0.01, 12),
+    'smoothing_beta': (0, 5),
+    'dwell_time_seconds': (0.3, 10),
+    'dwell_drift_tolerance': (1, 200),
+    'acquisition_ms': (80, 600),
+    'hysteresis_ms': (60, 400),
+    'sample_age_ms': (50, 200),
+    'acquisition_radius': (48, 160),
+}
 RANGES['scroll_interval_ms'] = (200, 1000)
 
 
@@ -56,7 +76,12 @@ class ConfigManager:
             raise ValueError(f'Unknown setting: {key}')
         if key in RANGES:
             low, high = RANGES[key]
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or not low <= value <= high
+            ):
                 raise ValueError(f'{key} must be between {low} and {high}')
             if isinstance(DEFAULTS[key], int):
                 if value != int(value):
@@ -66,7 +91,9 @@ class ConfigManager:
             raise ValueError(f'{key} must be true or false')
         elif key == 'theme' and value not in ('system', 'light', 'dark'):
             raise ValueError('Unknown theme')
-        elif key == 'trigger_key' and (not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_]+', value)):
+        elif key == 'trigger_key' and (
+            not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_]+', value)
+        ):
             raise ValueError('Trigger must be a single keyboard keysym')
         self.settings[key] = value
 
@@ -83,4 +110,3 @@ class ConfigManager:
         finally:
             if os.path.exists(path):
                 os.unlink(path)
-

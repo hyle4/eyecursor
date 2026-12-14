@@ -1,5 +1,7 @@
 """Native action boundary, independently testable without GTK or desktop input."""
+
 import time
+
 from eyecursor.sonar import TargetCandidate
 
 
@@ -16,7 +18,7 @@ class NativeActuator:
         stamp = float(message['timestamp'])
 
         def permitted():
-            if not enabled() or not 0 <= self.clock()-stamp <= .15 or cancelled_after() >= stamp:
+            if not enabled() or not 0 <= self.clock() - stamp <= 0.15 or cancelled_after() >= stamp:
                 return False
             window = self.compositor.query('activewindow')
             if window.get('address') != message['target']['window']:

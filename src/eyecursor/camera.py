@@ -1,4 +1,5 @@
 """Capture continuously, retain one fresh frame, and release in the capture owner."""
+
 import threading
 import time
 
@@ -23,8 +24,12 @@ class Camera:
 
     def _capture(self):
         import cv2
-        capture = (cv2.VideoCapture(self.camera_index, cv2.CAP_V4L2)
-                   if hasattr(cv2, 'CAP_V4L2') else cv2.VideoCapture(self.camera_index))
+
+        capture = (
+            cv2.VideoCapture(self.camera_index, cv2.CAP_V4L2)
+            if hasattr(cv2, 'CAP_V4L2')
+            else cv2.VideoCapture(self.camera_index)
+        )
         try:
             if not capture.isOpened():
                 self.error = f'Camera {self.camera_index} unavailable'
@@ -34,10 +39,12 @@ class Camera:
             # 720p on this UVC device is limited to 10 fps. Unsupported setters safely
             # retain the driver's supported format, which profiles identify explicitly.
             if hasattr(cv2, 'VideoWriter_fourcc'):
-                for prop, value in ((cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG')),
-                                    (cv2.CAP_PROP_FRAME_WIDTH, 1280),
-                                    (cv2.CAP_PROP_FRAME_HEIGHT, 720),
-                                    (cv2.CAP_PROP_FPS, 30)):
+                for prop, value in (
+                    (cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG')),
+                    (cv2.CAP_PROP_FRAME_WIDTH, 1280),
+                    (cv2.CAP_PROP_FRAME_HEIGHT, 720),
+                    (cv2.CAP_PROP_FPS, 30),
+                ):
                     capture.set(prop, value)
             capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             last = time.monotonic()
@@ -51,15 +58,17 @@ class Camera:
                         self.fps = 0
                     failures += 1
                     if failures >= 20:
-                        self.error = 'Camera opened but stopped delivering frames. Retry the camera check.'
+                        self.error = (
+                            'Camera opened but stopped delivering frames. Retry the camera check.'
+                        )
                         break
-                    self.stop_event.wait(.05)
+                    self.stop_event.wait(0.05)
                     continue
                 failures = 0
                 with self.lock:
                     self.sequence += 1
                     self.latest = (frame, now, self.sequence)
-                    self.fps = 1 / max(now-last, .001)
+                    self.fps = 1 / max(now - last, 0.001)
                 last = now
                 self.ready.set()
         except Exception as exc:

@@ -1,23 +1,37 @@
 """AT-SPI targeting for the active Hyprland window, in logical desktop coordinates."""
-from collections import deque
-from dataclasses import asdict
+
 import hashlib
 import json
 import time
+from collections import deque
+from dataclasses import asdict
+
 from eyecursor.sonar import Rect, TargetCandidate
 
 ACTION_NAMES = {'click', 'press', 'activate', 'jump', 'select', 'open'}
 FIELD_ROLES = {'entry', 'password text', 'text entry'}
-ACTION_ROLES = {'pushbutton', 'push button', 'button', 'toggle button', 'link', 'page tab',
-                'check box', 'radio button', 'menu item', 'check menu item', 'radio menu item',
-                'combo box', 'list item', 'table cell'}
+ACTION_ROLES = {
+    'pushbutton',
+    'push button',
+    'button',
+    'toggle button',
+    'link',
+    'page tab',
+    'check box',
+    'radio button',
+    'menu item',
+    'check menu item',
+    'radio menu item',
+    'combo box',
+    'list item',
+    'table cell',
+}
 
 
 def transform_bounds(bounds, window):
     # AT-SPI WINDOW coordinates and Hyprland client coordinates are logical units.
     # Do not multiply them by output scale; only raster rendering uses device pixels.
-    rect = Rect(window['at'][0] + bounds.x, window['at'][1] + bounds.y,
-                bounds.width, bounds.height)
+    rect = Rect(window['at'][0] + bounds.x, window['at'][1] + bounds.y, bounds.width, bounds.height)
     visible = Rect(*window['at'], *window['size'])
     x, y = max(rect.x, visible.x), max(rect.y, visible.y)
     right = min(rect.x + rect.width, visible.x + visible.width)
@@ -30,8 +44,10 @@ class AccessibleTargets:
     def __init__(self, atspi=None):
         if atspi is None:
             import gi
+
             gi.require_version('Atspi', '2.0')
             from gi.repository import Atspi
+
             atspi = Atspi
         self.api = atspi
         self.api.set_timeout(50, 150)
@@ -42,10 +58,14 @@ class AccessibleTargets:
 
     def _visible(self, node):
         state = node.get_state_set()
-        return (state.contains(self.api.StateType.SHOWING)
-                and state.contains(self.api.StateType.VISIBLE)
-                and (state.contains(self.api.StateType.ENABLED)
-                     or state.contains(self.api.StateType.SENSITIVE)))
+        return (
+            state.contains(self.api.StateType.SHOWING)
+            and state.contains(self.api.StateType.VISIBLE)
+            and (
+                state.contains(self.api.StateType.ENABLED)
+                or state.contains(self.api.StateType.SENSITIVE)
+            )
+        )
 
     def _identity(self, node):
         # D-Bus object references are stable across tree refreshes; fallback is session-local.
@@ -55,7 +75,9 @@ class AccessibleTargets:
         if not self._visible(node):
             return None
         role = node.get_role_name().lower()
-        editable = role in FIELD_ROLES or (role == 'text' and node.get_state_set().contains(self.api.StateType.EDITABLE))
+        editable = role in FIELD_ROLES or (
+            role == 'text' and node.get_state_set().contains(self.api.StateType.EDITABLE)
+        )
         if role not in ACTION_ROLES and not editable:
             return None
         component = node.get_component_iface()
@@ -76,9 +98,15 @@ class AccessibleTargets:
             name = 'focus'
         if name is None:
             return None
-        label = ' '.join((node.get_name() or ('Password field' if role == 'password text' else role.title())).split())
+        label = ' '.join(
+            (
+                node.get_name() or ('Password field' if role == 'password text' else role.title())
+            ).split()
+        )
         identity = self._identity(node)
-        revision = hashlib.sha256(json.dumps([asdict(rect), role, name, label], sort_keys=True).encode()).hexdigest()[:16]
+        revision = hashlib.sha256(
+            json.dumps([asdict(rect), role, name, label], sort_keys=True).encode()
+        ).hexdigest()[:16]
         return TargetCandidate(identity, window['address'], revision, rect, label[:100], role, name)
 
     def _frame(self, window, deadline):
@@ -110,7 +138,7 @@ class AccessibleTargets:
         self.focused_editable = True
         if not window.get('address') or not window.get('pid') or not window.get('size'):
             return [], False
-        deadline = time.monotonic() + .12
+        deadline = time.monotonic() + 0.12
         try:
             frame = self._frame(window, deadline)
             if frame is None:
@@ -121,9 +149,11 @@ class AccessibleTargets:
             if gaze:
                 component = frame.get_component_iface()
                 if component:
-                    hit = component.get_accessible_at_point(int(gaze[0] - window['at'][0]),
-                                                            int(gaze[1] - window['at'][1]),
-                                                            self.api.CoordType.WINDOW)
+                    hit = component.get_accessible_at_point(
+                        int(gaze[0] - window['at'][0]),
+                        int(gaze[1] - window['at'][1]),
+                        self.api.CoordType.WINDOW,
+                    )
                     for _ in range(5):
                         if hit is None or hit == frame:
                             break
@@ -177,12 +207,12 @@ class AccessibleTargets:
 
     def _hit_target(self, target, window):
         """Reject a covered control by checking the browser's current accessible hit test."""
-        deadline = time.monotonic() + .05
+        deadline = time.monotonic() + 0.05
         current = self._frame(window, deadline)
         if current is None:
             return False
-        x = int(target.bounds.x + target.bounds.width/2 - window['at'][0])
-        y = int(target.bounds.y + target.bounds.height/2 - window['at'][1])
+        x = int(target.bounds.x + target.bounds.width / 2 - window['at'][0])
+        y = int(target.bounds.y + target.bounds.height / 2 - window['at'][1])
         seen = set()
         for _ in range(12):
             if current is None or time.monotonic() >= deadline:
@@ -215,7 +245,9 @@ class AccessibleTargets:
         for node in self.objects.values():
             try:
                 state = node.get_state_set()
-                if state.contains(self.api.StateType.FOCUSED) and state.contains(self.api.StateType.EDITABLE):
+                if state.contains(self.api.StateType.FOCUSED) and state.contains(
+                    self.api.StateType.EDITABLE
+                ):
                     return True
             except Exception:
                 return True

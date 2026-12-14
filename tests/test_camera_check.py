@@ -1,5 +1,7 @@
 import unittest
+
 import numpy as np
+
 from eyecursor.camera_check import CameraHealth, camera_message
 
 
@@ -17,9 +19,13 @@ class CameraCheckTests(unittest.TestCase):
 
     def test_camera_health_never_contains_image_or_landmark_data(self):
         result = CameraHealth().observe(np.zeros((480, 640, 3), dtype='uint8'), None)
-        self.assertEqual(set(result), {'message', 'state', 'brightness', 'contrast',
-                                      'blank_seconds', 'face_visible'})
-        self.assertTrue(all(isinstance(value, (str, float, int, bool)) for value in result.values()))
+        self.assertEqual(
+            set(result),
+            {'message', 'state', 'brightness', 'contrast', 'blank_seconds', 'face_visible'},
+        )
+        self.assertTrue(
+            all(isinstance(value, (str, float, int, bool)) for value in result.values())
+        )
         self.assertFalse(result['face_visible'])
 
     def test_blank_feed_requires_sustained_low_detail_after_warmup(self):

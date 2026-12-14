@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Stage/install a source-linked Omarchy application launcher, optionally start it."""
+
 import argparse
 import datetime
 import os
-from pathlib import Path
 import shutil
 import socket
 import struct
@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'src'))
@@ -29,7 +30,7 @@ def exec_argument(value):
 
 
 def render_launcher(root=ROOT):
-    return f'''[Desktop Entry]
+    return f"""[Desktop Entry]
 Version=1.0
 Type=Application
 Name=Eyecursor Sonar
@@ -46,7 +47,7 @@ Actions=Playground;
 [Desktop Action Playground]
 Name=Try the reading playground
 Exec={exec_argument(root / 'scripts/run.sh')} --demo
-'''
+"""
 
 
 def install(destination, content):
@@ -76,29 +77,38 @@ def install(destination, content):
 
 
 def start():
-    process = subprocess.Popen([str(ROOT / 'scripts/launch.sh')],
-                               cwd=ROOT, start_new_session=True,
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL)
+    process = subprocess.Popen(
+        [str(ROOT / 'scripts/launch.sh')],
+        cwd=ROOT,
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         result = process.poll()
         if result is not None:
-            raise RuntimeError(f'Eyecursor exited with status {result}; see '
-                               f'{ROOT / ".cache/launcher/launch.log"}')
+            raise RuntimeError(
+                f'Eyecursor exited with status {result}; see {ROOT / ".cache/launcher/launch.log"}'
+            )
         try:
             with socket.socket(socket.AF_UNIX) as client:
-                client.settimeout(.2)
+                client.settimeout(0.2)
                 client.connect(str(paths.socket_path()))
-                pid, uid, _ = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                pid, uid, _ = struct.unpack(
+                    '3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                )
                 if pid == process.pid and uid == os.getuid():
                     print(f'Eyecursor started and ready (PID {process.pid}).')
                     return
         except OSError:
             pass
-        time.sleep(.05)
-    raise RuntimeError('Eyecursor did not open its controls within ten seconds; see '
-                       f'{ROOT / ".cache/launcher/launch.log"}')
+        time.sleep(0.05)
+    raise RuntimeError(
+        'Eyecursor did not open its controls within ten seconds; see '
+        f'{ROOT / ".cache/launcher/launch.log"}'
+    )
 
 
 def main():

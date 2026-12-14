@@ -30,7 +30,7 @@ class CameraHealth:
         now = time.monotonic() if now is None else now
         # A small luminance sample avoids processing another HD image just for
         # diagnostics. Channel averaging excludes constant color from detail.
-        sample = frame[::max(1, frame.shape[0]//90), ::max(1, frame.shape[1]//160)]
+        sample = frame[:: max(1, frame.shape[0] // 90), :: max(1, frame.shape[1] // 160)]
         gray = sample.mean(axis=2) if sample.ndim == 3 else sample
         brightness, contrast = float(gray.mean()), float(gray.std())
         visible = features is not None
@@ -39,15 +39,25 @@ class CameraHealth:
                 self.blank_since = now
         else:
             self.reset()
-        blank_seconds = 0 if self.blank_since is None else max(0, now-self.blank_since)
+        blank_seconds = 0 if self.blank_since is None else max(0, now - self.blank_since)
         if self.blank_since is not None and blank_seconds >= 2:
             state = 'blank'
-            message = ('Camera connected, but the image stays blank. '
-                       'Tracking needs a usable image; you can retry the camera check.')
+            message = (
+                'Camera connected, but the image stays blank. '
+                'Tracking needs a usable image; you can retry the camera check.'
+            )
         else:
-            state = ('blink' if blink else 'ready') if visible else (
-                'low_light' if brightness < 24 else 'face_missing')
+            state = (
+                ('blink' if blink else 'ready')
+                if visible
+                else ('low_light' if brightness < 24 else 'face_missing')
+            )
             message = camera_message(brightness, visible, blink)
-        return {'message': message, 'state': state, 'face_visible': visible,
-                'brightness': round(brightness, 1), 'contrast': round(contrast, 1),
-                'blank_seconds': round(blank_seconds, 1)}
+        return {
+            'message': message,
+            'state': state,
+            'face_visible': visible,
+            'brightness': round(brightness, 1),
+            'contrast': round(contrast, 1),
+            'blank_seconds': round(blank_seconds, 1),
+        }

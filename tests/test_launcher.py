@@ -1,10 +1,12 @@
 """Check launcher installation and restart behavior without touching the desktop."""
-from pathlib import Path
+
 import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+from pathlib import Path
+
 from scripts.install_launcher import install, render_launcher
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,11 +25,15 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(destination.read_text(), 'second')
             self.assertEqual(destination.stat().st_mode & 0o777, 0o644)
 
-    @unittest.skipUnless(shutil.which('desktop-file-validate'), 'Desktop Entry validator unavailable')
+    @unittest.skipUnless(
+        shutil.which('desktop-file-validate'), 'Desktop Entry validator unavailable'
+    )
     def test_desktop_entry_handles_special_path_characters(self):
         with tempfile.TemporaryDirectory() as directory:
             entry = Path(directory) / 'sonar.desktop'
-            entry.write_text(render_launcher(Path('/tmp/Source "quoted" $value `literal` 50% \\ path')))
+            entry.write_text(
+                render_launcher(Path('/tmp/Source "quoted" $value `literal` 50% \\ path'))
+            )
             subprocess.run(['desktop-file-validate', str(entry)], check=True, capture_output=True)
             self.assertIn('50%%', entry.read_text())
 
@@ -39,19 +45,22 @@ class LauncherTests(unittest.TestCase):
             (root / 'src').mkdir()
             shutil.copy2(ROOT / 'scripts/launch.sh', root / 'scripts/launch.sh')
             (root / 'scripts/run.sh').write_text(
-                '#!/usr/bin/env bash\nexec /usr/bin/python3 src/fake_app.py\n')
+                '#!/usr/bin/env bash\nexec /usr/bin/python3 src/fake_app.py\n'
+            )
             (root / 'scripts/run.sh').chmod(0o755)
             (root / 'src/fake_app.py').write_text(
                 'import os, signal, time\nfrom pathlib import Path\n'
                 'signal.signal(signal.SIGTERM, lambda *_: exit(0))\n'
                 'Path("pid").write_text(str(os.getpid()))\n'
                 'Path("loaded").write_text(Path("version").read_text())\n'
-                'while True: time.sleep(.02)\n')
+                'while True: time.sleep(.02)\n'
+            )
             (root / '.venv/bin').mkdir(parents=True)
             ctl = root / '.venv/bin/eyecursor-ctl'
             ctl.write_text(
                 '#!/usr/bin/python3\nimport os, signal\nfrom pathlib import Path\n'
-                'os.kill(int(Path("pid").read_text()), signal.SIGTERM)\n')
+                'os.kill(int(Path("pid").read_text()), signal.SIGTERM)\n'
+            )
             ctl.chmod(0o755)
             (root / 'version').write_text('old')
             first = subprocess.Popen([str(root / 'scripts/launch.sh')], cwd=root)
@@ -76,7 +85,7 @@ class LauncherTests(unittest.TestCase):
         while time.monotonic() < deadline:
             if predicate():
                 return
-            time.sleep(.02)
+            time.sleep(0.02)
         self.fail('Launcher did not reach the expected state')
 
 

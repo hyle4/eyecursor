@@ -1,14 +1,16 @@
 """Short calibration and independent quality validation; profiles contain numbers only."""
-from dataclasses import dataclass
+
 import hashlib
 import json
-from pathlib import Path
 import os
 import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
 from eyecursor import paths
 
-TRAIN_POINTS = ((.5, .5), (.15, .15), (.85, .15), (.85, .85), (.15, .85))
-CHECK_POINTS = ((.5, .15), (.85, .5), (.5, .85), (.15, .5))
+TRAIN_POINTS = ((0.5, 0.5), (0.15, 0.15), (0.85, 0.15), (0.85, 0.85), (0.15, 0.85))
+CHECK_POINTS = ((0.5, 0.15), (0.85, 0.5), (0.5, 0.85), (0.15, 0.5))
 
 
 @dataclass
@@ -37,14 +39,22 @@ class CalibrationSession:
     def point(self):
         points = TRAIN_POINTS + CHECK_POINTS
         x, y = points[min(self.index, len(points) - 1)]
-        return (max(60, min(self.width-60, x*self.width)),
-                max(130, min(self.height-100, y*self.height)))
+        return (
+            max(60, min(self.width - 60, x * self.width)),
+            max(130, min(self.height - 100, y * self.height)),
+        )
 
     def progress(self, message=None):
-        return CalibrationProgress('Validating' if self.index >= 5 else 'Calibrating', self.point,
-                                   self.index, samples=self.count,
-                                   message=message or ('Paused · Space to resume' if self.paused else
-                                                      'Look comfortably toward the marker'))
+        return CalibrationProgress(
+            'Validating' if self.index >= 5 else 'Calibrating',
+            self.point,
+            self.index,
+            samples=self.count,
+            message=message
+            or (
+                'Paused · Space to resume' if self.paused else 'Look comfortably toward the marker'
+            ),
+        )
 
     def collect(self, features, prediction, now, blink=False):
         if self.complete or self.failed or self.paused:
@@ -55,18 +65,19 @@ class CalibrationSession:
             self.failed = True
             return 'timeout'
         if blink or features is None:
-            self.settle_until = now + .18
+            self.settle_until = now + 0.18
             return None
         if self.settle_until is None:
-            self.settle_until = now + .18
+            self.settle_until = now + 0.18
         if now < self.settle_until:
             return None
         if self.index < 5:
             self.features.append(features.copy())
             self.labels.append(self.point)
         elif prediction is not None:
-            self.errors.append((float(prediction[0] - self.point[0]),
-                                float(prediction[1] - self.point[1])))
+            self.errors.append(
+                (float(prediction[0] - self.point[0]), float(prediction[1] - self.point[1]))
+            )
         else:
             return None
         self.count += 1
@@ -76,7 +87,7 @@ class CalibrationSession:
         self.index += 1
         self.count = 0
         self.point_started = now
-        self.settle_until = now + .18
+        self.settle_until = now + 0.18
         if self.index == 5:
             return 'fit'
         if self.index == 9:
@@ -87,7 +98,7 @@ class CalibrationSession:
     def set_paused(self, value, now):
         self.paused = value
         self.point_started = now
-        self.settle_until = now + .18
+        self.settle_until = now + 0.18
 
 
 def profile_path(identity, directory=None):

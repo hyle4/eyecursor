@@ -63,6 +63,59 @@ module-name = "eyecursor"
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.format]
+quote-style = "single"
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "PT", "RUF", "S", "C4", "PIE", "RET"]
+ignore = [
+  "PT009",  # The suite uses unittest.TestCase assertions, which pytest runs unchanged.
+  "PT027",  # Same: assertRaises context managers.
+  "S603",   # subprocess calls use argument lists without a shell; reviewed individually.
+  "S607",   # Partial executable paths (hyprctl, systemctl, uv) are resolved via PATH by design.
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["eyecursor"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S108", "S311"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src"]
+mypy_path = "src"
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unreachable = true
+strict_equality = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+
+[[tool.mypy.overrides]]
+module = ["eyeGestures.*", "mediapipe.*", "sklearn.*", "gi.*", "cairo"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+minversion = "8.3"
+testpaths = ["tests"]
+pythonpath = [".", "scripts"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+markers = [
+  "gui: needs a Qt platform plugin (offscreen is enough)",
+  "vision: loads the real MediaPipe / EyeGestures models",
+  "hardware: needs a camera or a live desktop session; never run in CI",
+]
+filterwarnings = [
+  "ignore:Type google._upb._message.*:DeprecationWarning",
+]
+
+[tool.coverage.run]
+source = ["eyecursor"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

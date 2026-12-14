@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Camera/estimation process. Its stdout is a bounded JSON event stream."""
+
 import argparse
-from dataclasses import asdict
 import json
 import queue
 import signal
 import sys
 import threading
 import time
+from dataclasses import asdict
 
 from eyecursor.calibration import CalibrationSession, profile_path
 from eyecursor.camera import Camera
@@ -21,7 +22,7 @@ def main():
     parser.add_argument('--camera', type=int, default=0)
     parser.add_argument('--geometry', required=True)
     parser.add_argument('--cutoff', type=float, default=4)
-    parser.add_argument('--beta', type=float, default=.5)
+    parser.add_argument('--beta', type=float, default=0.5)
     parser.add_argument('--check-only', action='store_true')
     args = parser.parse_args()
     geometry = json.loads(args.geometry)
@@ -58,13 +59,17 @@ def main():
             return 0
         emit('status', message='Loading eye tracker')
         from eyecursor.tracker import FaceTracker
+
         tracker = FaceTracker()
         first = camera.snapshot()
         if first is None:
             raise RuntimeError('No camera frame')
         frame = first[0]
-        identity = {'camera': args.camera, 'capture': list(frame.shape[:2]),
-                    'display': {k: geometry[k] for k in ('name', 'width', 'height', 'scale', 'transform')}}
+        identity = {
+            'camera': args.camera,
+            'capture': list(frame.shape[:2]),
+            'display': {k: geometry[k] for k in ('name', 'width', 'height', 'scale', 'transform')},
+        }
         profile = profile_path(identity)
         reused = tracker.load(profile, identity)
         calibration = None
@@ -97,31 +102,40 @@ def main():
             if camera.error:
                 raise RuntimeError(camera.error)
             snapshot = camera.snapshot()
-            if snapshot is None or now-snapshot[1] > 1:
+            if snapshot is None or now - snapshot[1] > 1:
                 camera_health.reset()
                 face_ready_since = None
-                if now-last_status >= .1:
+                if now - last_status >= 0.1:
                     emit('sample', sample=asdict(GazeSample(now)))
-                    emit('camera_status', state='unavailable', face_visible=False,
-                         message='Camera stopped sending images · retry the camera check')
+                    emit(
+                        'camera_status',
+                        state='unavailable',
+                        face_visible=False,
+                        message='Camera stopped sending images · retry the camera check',
+                    )
                     last_camera_state = 'unavailable'
-                    emit('metrics', fps=0, frame_age_ms=(now-snapshot[1])*1000 if snapshot else 0)
+                    emit(
+                        'metrics', fps=0, frame_age_ms=(now - snapshot[1]) * 1000 if snapshot else 0
+                    )
                     last_status = now
-                stopping.wait(.01)
+                stopping.wait(0.01)
                 continue
             if snapshot[2] == last_sequence:
-                stopping.wait(.005)
+                stopping.wait(0.005)
                 continue
             frame, captured, last_sequence = snapshot
             if list(frame.shape[:2]) != identity['capture']:
                 raise RuntimeError('Camera resolution changed; restart calibration')
             features, blink = tracker.features(frame)
             health = camera_health.observe(frame, features, blink, captured)
-            report_health = (camera_status_enabled or health['state'] == 'blank'
-                             or last_camera_state in ('blank', 'unavailable'))
-            if report_health and now-last_camera_status >= .25:
+            report_health = (
+                camera_status_enabled
+                or health['state'] == 'blank'
+                or last_camera_state in ('blank', 'unavailable')
+            )
+            if report_health and now - last_camera_status >= 0.25:
                 emit('camera_status', **health)
-                emit('metrics', fps=camera.fps, frame_age_ms=(time.monotonic()-captured)*1000)
+                emit('metrics', fps=camera.fps, frame_age_ms=(time.monotonic() - captured) * 1000)
                 last_camera_status = now
                 last_camera_state = health['state']
             if calibration_requested:
@@ -130,7 +144,7 @@ def main():
                     face_ready_since = None
                 elif face_ready_since is None:
                     face_ready_since = now
-                elif now-face_ready_since >= .4:
+                elif now - face_ready_since >= 0.4:
                     calibration_requested = False
                     camera_status_enabled = False
                     calibration = CalibrationSession(width, height)
@@ -146,7 +160,10 @@ def main():
                     tracker.fit(calibration.features, calibration.labels)
                 elif event == 'timeout':
                     tracker.model = None
-                    emit('error', message='Calibration paused: marker timed out. Retry when comfortable.')
+                    emit(
+                        'error',
+                        message='Calibration paused: marker timed out. Retry when comfortable.',
+                    )
                 elif event == 'validate':
                     try:
                         quality = tracker.validate(calibration.errors)
@@ -157,7 +174,7 @@ def main():
                     except ValueError as exc:
                         calibration.failed = True
                         emit('error', message=str(exc))
-                if calibration and (event or now-last_status >= .2):
+                if calibration and (event or now - last_status >= 0.2):
                     hint = health['message'] if features is None else None
                     emit('calibration', progress=asdict(calibration.progress(hint)))
                     last_status = now
@@ -165,16 +182,27 @@ def main():
             valid = prediction is not None and not blink
             if valid:
                 x, y = float(prediction[0]), float(prediction[1])
-                valid = -.2*width <= x <= 1.2*width and -.2*height <= y <= 1.2*height
+                valid = -0.2 * width <= x <= 1.2 * width and -0.2 * height <= y <= 1.2 * height
                 if valid:
                     x, y = smoother.update(captured, (x, y))
             else:
                 x = y = 0
                 smoother.reset()
-            emit('sample', sample=asdict(GazeSample(captured, x+geometry['x'], y+geometry['y'],
-                                                   valid, blink, tracker.uncertainty)))
-            if now-last_status >= 1:
-                emit('metrics', fps=camera.fps, frame_age_ms=(time.monotonic()-captured)*1000)
+            emit(
+                'sample',
+                sample=asdict(
+                    GazeSample(
+                        captured,
+                        x + geometry['x'],
+                        y + geometry['y'],
+                        valid,
+                        blink,
+                        tracker.uncertainty,
+                    )
+                ),
+            )
+            if now - last_status >= 1:
+                emit('metrics', fps=camera.fps, frame_age_ms=(time.monotonic() - captured) * 1000)
                 last_status = now
     except Exception as exc:
         emit('error', message=f'Tracking unavailable: {type(exc).__name__}: {exc}')

@@ -1,21 +1,23 @@
 import os
+
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['QT_QPA_PLATFORMTHEME'] = ''
 os.environ['QT_STYLE_OVERRIDE'] = 'Fusion'
-from pathlib import Path
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
-from unittest.mock import patch, Mock
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent/'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
 from integrate_desktop import render_bindings, validate_conflicts
 
 try:
-    from PySide6.QtCore import QEvent, Qt, QPoint
+    from PySide6.QtCore import QEvent, QPoint, Qt
     from PySide6.QtGui import QKeyEvent
     from PySide6.QtWidgets import QApplication
+
     from eyecursor.main import Controller
 except ImportError:
     QApplication = None
@@ -25,10 +27,22 @@ class DeploymentTests(unittest.TestCase):
     def test_installer_never_overwrites_a_conflicting_binding(self):
         for mask in (0, 65, 68):
             with self.assertRaises(ValueError):
-                validate_conflicts([{'key': 'F8', 'modmask': mask, 'submap': '', 'description': 'Existing action'}], 'F8')
+                validate_conflicts(
+                    [
+                        {
+                            'key': 'F8',
+                            'modmask': mask,
+                            'submap': '',
+                            'description': 'Existing action',
+                        }
+                    ],
+                    'F8',
+                )
 
     def test_existing_own_bindings_are_idempotent(self):
-        validate_conflicts([{'key': 'F8', 'modmask': 0, 'submap': '', 'description': 'Sonar: preview'}], 'F8')
+        validate_conflicts(
+            [{'key': 'F8', 'modmask': 0, 'submap': '', 'description': 'Sonar: preview'}], 'F8'
+        )
 
     def test_invalid_trigger_is_rejected(self):
         with self.assertRaises(ValueError):
@@ -50,15 +64,23 @@ class GuiIntegrationTests(unittest.TestCase):
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
-        args = SimpleNamespace(config=Path(self.directory.name)/'settings.json',
-                               demo=True, headless=True, smoke=False, baseline=False,
-                               enable_actions=False, benchmark_output=None,
-                               socket=Path(self.directory.name)/'control.sock')
+        args = SimpleNamespace(
+            config=Path(self.directory.name) / 'settings.json',
+            demo=True,
+            headless=True,
+            smoke=False,
+            baseline=False,
+            enable_actions=False,
+            benchmark_output=None,
+            socket=Path(self.directory.name) / 'control.sock',
+        )
         self.controller = Controller(self.app, args)
         self.controller.timer.stop()
         self.app.processEvents()
         bounds = self.controller.demo.targets()[0].bounds
-        self.controller.demo_point = QPoint(int(bounds.x+bounds.width/2), int(bounds.y+bounds.height/2))
+        self.controller.demo_point = QPoint(
+            int(bounds.x + bounds.width / 2), int(bounds.y + bounds.height / 2)
+        )
         self.controller.engine.acquisition = 0
         self.controller.tick()
 
@@ -168,6 +190,7 @@ class GuiIntegrationTests(unittest.TestCase):
 
     def test_check_camera_reopens_a_running_worker_and_cancels_actions(self):
         from PySide6.QtCore import QProcess
+
         core = self.controller
         original_worker = core.worker
         core.args.demo = False
@@ -193,6 +216,7 @@ class GuiIntegrationTests(unittest.TestCase):
 
     def test_primary_retry_reopens_camera_after_blank_feed(self):
         from PySide6.QtCore import QProcess
+
         core = self.controller
         original_worker = core.worker
         core.args.demo = False
@@ -234,6 +258,7 @@ class GuiIntegrationTests(unittest.TestCase):
 
     def test_interrupting_tracker_does_not_block_the_gui(self):
         from PySide6.QtCore import QProcess
+
         core = self.controller
         original = core.worker
         fake = Mock()

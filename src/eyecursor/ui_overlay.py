@@ -1,7 +1,19 @@
 """Small, resizable settings window; ordinary reading has no persistent sidebar."""
-from PySide6.QtCore import Signal, Qt
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QPushButton, QSlider,
-                              QCheckBox, QComboBox, QSpinBox, QFormLayout, QScrollArea, QHBoxLayout)
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSlider,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
 
 
 class SettingsOverlay(QWidget):
@@ -27,13 +39,17 @@ class SettingsOverlay(QWidget):
         self.status.setWordWrap(True)
         self.status.setAccessibleName('Selection status')
         outer.addWidget(self.status)
-        instructions = QLabel(f'Look near a control. Hold {self.config.get("trigger_key", "F8")} to preview. Release to activate.\n'
-                              'While held: Tab chooses neighbors, ↑ / ↓ scroll, Escape cancels.')
+        instructions = QLabel(
+            f'Look near a control. Hold {self.config.get("trigger_key", "F8")} to preview. Release to activate.\n'
+            'While held: Tab chooses neighbors, ↑ / ↓ scroll, Escape cancels.'
+        )
         instructions.setWordWrap(True)
         outer.addWidget(instructions)
         self.start_button = QPushButton('Start Sonar')
         self.start_button.setObjectName('startSonar')
-        self.start_button.setToolTip('Check the camera, calibrate, then enable deliberate held selections')
+        self.start_button.setToolTip(
+            'Check the camera, calibrate, then enable deliberate held selections'
+        )
         self.start_button.clicked.connect(self.start_requested.emit)
         outer.addWidget(self.start_button)
         check_camera = QPushButton('Check camera')
@@ -45,8 +61,12 @@ class SettingsOverlay(QWidget):
         self.enable_actions = QCheckBox('Enable confirmed actions')
         self.enable_actions.setChecked(self.config.get('actuation_enabled', False))
         self.enable_actions.setEnabled(False)
-        self.enable_actions.setToolTip('Available after calibration and browser targeting are verified in this session')
-        self.enable_actions.toggled.connect(lambda value: self.setting_changed.emit('actuation_enabled', value))
+        self.enable_actions.setToolTip(
+            'Available after calibration and browser targeting are verified in this session'
+        )
+        self.enable_actions.toggled.connect(
+            lambda value: self.setting_changed.emit('actuation_enabled', value)
+        )
         outer.addWidget(self.enable_actions)
         actions = QHBoxLayout()
         self.pause_button = QPushButton('Pause')
@@ -77,21 +97,27 @@ class SettingsOverlay(QWidget):
             scale = 10 if key == 'smoothing_min_cutoff' else 1
             slider.setValue(round(self.config.get(key, 4 if scale == 10 else low) * scale))
             slider.setAccessibleName(title)
+
             def changed(value, k=key, text=title, unit=suffix, widget=label, factor=scale):
                 amount = value / factor if factor != 1 else value
                 widget.setText(f'{text}: {amount:g}{unit}')
                 self.setting_changed.emit(k, amount)
-            label.setText(f'{title}: {slider.value()/scale:g}{suffix}')
+
+            label.setText(f'{title}: {slider.value() / scale:g}{suffix}')
             slider.valueChanged.connect(changed)
             self.sliders[key] = slider
             if key == 'acquisition_radius':
-                slider.setToolTip('Measured tracking error may widen the reach to reduce precise eye movements')
+                slider.setToolTip(
+                    'Measured tracking error may widen the reach to reduce precise eye movements'
+                )
             form.addRow(label, slider)
         self.theme = QComboBox()
         self.theme.addItems(['System', 'Light', 'Dark'])
         self.theme.setCurrentText(self.config.get('theme', 'system').title())
         self.theme.setAccessibleName('Appearance')
-        self.theme.currentTextChanged.connect(lambda value: self.setting_changed.emit('theme', value.lower()))
+        self.theme.currentTextChanged.connect(
+            lambda value: self.setting_changed.emit('theme', value.lower())
+        )
         form.addRow('Appearance', self.theme)
         camera = QSpinBox()
         camera.setRange(0, 16)
@@ -99,8 +125,10 @@ class SettingsOverlay(QWidget):
         camera.setAccessibleName('Camera device index')
         camera.valueChanged.connect(lambda value: self.setting_changed.emit('camera_index', value))
         form.addRow('Camera device', camera)
-        for key, title in [('reduced_motion', 'Reduce visual transitions'),
-                           ('high_contrast', 'Stronger target outlines')]:
+        for key, title in [
+            ('reduced_motion', 'Reduce visual transitions'),
+            ('high_contrast', 'Stronger target outlines'),
+        ]:
             checkbox = QCheckBox(title)
             checkbox.setChecked(self.config.get(key, key == 'reduced_motion'))
             checkbox.toggled.connect(lambda value, k=key: self.setting_changed.emit(k, value))
@@ -112,7 +140,9 @@ class SettingsOverlay(QWidget):
         self.diagnostics.setWordWrap(True)
         self.diagnostics.setVisible(self.show_diagnostics.isChecked())
         self.show_diagnostics.toggled.connect(self.diagnostics.setVisible)
-        self.show_diagnostics.toggled.connect(lambda value: self.setting_changed.emit('show_diagnostics', value))
+        self.show_diagnostics.toggled.connect(
+            lambda value: self.setting_changed.emit('show_diagnostics', value)
+        )
         form.addRow(self.diagnostics)
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
@@ -123,11 +153,16 @@ class SettingsOverlay(QWidget):
 
     def apply_theme(self):
         theme = self.config.get('theme', 'system')
-        dark = theme == 'dark' or (theme == 'system' and self.palette().window().color().lightness() < 128)
-        background, text, muted, surface = ('#141c22', '#eef3f5', '#b6c3cc', '#24323c') if dark else (
-            '#f3f5f6', '#182630', '#475c6b', '#dbe4e9')
+        dark = theme == 'dark' or (
+            theme == 'system' and self.palette().window().color().lightness() < 128
+        )
+        background, text, muted, surface = (
+            ('#141c22', '#eef3f5', '#b6c3cc', '#24323c')
+            if dark
+            else ('#f3f5f6', '#182630', '#475c6b', '#dbe4e9')
+        )
         accent = '#88bedf' if dark else '#215f85'
-        self.setStyleSheet(f'''
+        self.setStyleSheet(f"""
             SettingsOverlay {{ background: {background}; color: {text}; }}
             QLabel {{ color: {text}; font-size: 14px; }}
             QLabel#heading {{ font-size: 23px; font-weight: 600; }}
@@ -141,7 +176,7 @@ class SettingsOverlay(QWidget):
             QComboBox {{ padding: 8px; background: {surface}; color: {text}; }}
             QSlider::groove:horizontal {{ height: 5px; background: {surface}; border-radius: 2px; }}
             QSlider::handle:horizontal {{ background: {accent}; width: 20px; margin: -8px 0; border-radius: 5px; }}
-        ''')
+        """)
 
     def closeEvent(self, event):
         self.hide()

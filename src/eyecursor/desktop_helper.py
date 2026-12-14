@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """System-Python Wayland overlay and AT-SPI action boundary."""
+
 import argparse
-from ctypes import CDLL
-from dataclasses import asdict
 import json
 import os
 import queue
@@ -10,11 +9,13 @@ import signal
 import socket
 import threading
 import time
+from ctypes import CDLL
+from dataclasses import asdict
 
+from eyecursor.actuator import NativeActuator
 from eyecursor.bridge import DEFAULT_SOCKET, MAX_PACKET, packet
 from eyecursor.hyprland import Hyprland
 from eyecursor.targets import AccessibleTargets
-from eyecursor.actuator import NativeActuator
 
 
 def doctor():
@@ -24,6 +25,7 @@ def doctor():
         # See upstream examples/simple-example.py; GI import order alone is insufficient.
         CDLL('libgtk4-layer-shell.so.0')
         import gi
+
         for name, version in [('Atspi', '2.0'), ('Gtk', '4.0'), ('Gtk4LayerShell', '1.0')]:
             try:
                 gi.require_version(name, version)
@@ -32,6 +34,7 @@ def doctor():
             except (ValueError, ImportError) as exc:
                 result[name] = str(exc)
         import cairo
+
         result['cairo'] = cairo.cairo_version_string()
     except (ImportError, OSError) as exc:
         result['native_libraries'] = str(exc)
@@ -53,10 +56,13 @@ def main():
         return doctor()
     CDLL('libgtk4-layer-shell.so.0')
     import gi
+
     gi.require_version('Gtk', '4.0')
     gi.require_version('Gtk4LayerShell', '1.0')
-    from gi.repository import Gtk, Gdk, GLib, Gio, GObject, Gtk4LayerShell as Layer
     import cairo
+    from gi.repository import Gdk, Gio, GLib, GObject, Gtk
+    from gi.repository import Gtk4LayerShell as Layer
+
     from eyecursor.sonar_paint import paint
 
     if not Gtk.init_check():
@@ -68,7 +74,7 @@ def main():
     compositor = Hyprland()
     provider = AccessibleTargets()
     client = socket.socket(socket.AF_UNIX)
-    client.settimeout(.2)
+    client.settimeout(0.2)
     client.connect(args.socket)
     client.sendall(packet({'kind': 'hello', 'role': 'desktop'}))
     inbox = queue.Queue(maxsize=64)
@@ -101,7 +107,7 @@ def main():
                     if value.get('version') != 1:
                         raise ValueError('Protocol mismatch')
                     inbox.put_nowait(value)
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except (OSError, ValueError, queue.Full):
                 break
@@ -109,11 +115,26 @@ def main():
 
     reader = threading.Thread(target=receive, name='eyecursor-native-ipc', daemon=True)
     reader.start()
-    application = Gtk.Application(application_id='org.eyecursor.Sonar', flags=Gio.ApplicationFlags.NON_UNIQUE)
-    state = {'view': {}, 'window': {}, 'last_packet': time.monotonic(), 'last_action': 0,
-             'gaze': None, 'enabled': False, 'high_contrast': False, 'held': False,
-             'last_scan': 0, 'cursor': None, 'monitor': None, 'origin': (0, 0),
-             'cancel_at': 0, 'reduced_motion': True, 'shown_at': 0}
+    application = Gtk.Application(
+        application_id='org.eyecursor.Sonar', flags=Gio.ApplicationFlags.NON_UNIQUE
+    )
+    state = {
+        'view': {},
+        'window': {},
+        'last_packet': time.monotonic(),
+        'last_action': 0,
+        'gaze': None,
+        'enabled': False,
+        'high_contrast': False,
+        'held': False,
+        'last_scan': 0,
+        'cursor': None,
+        'monitor': None,
+        'origin': (0, 0),
+        'cancel_at': 0,
+        'reduced_motion': True,
+        'shown_at': 0,
+    }
     scan_requests = queue.Queue(maxsize=1)
     scan_results = queue.Queue(maxsize=1)
 
@@ -127,21 +148,33 @@ def main():
                 try:
                     if message['kind'] == 'scroll':
                         fresh_window = compositor.query('activewindow')
-                        success = bool(state['enabled'] and state['held']
-                                       and state['cancel_at'] < message['timestamp']
-                                       and 0 <= time.monotonic()-message['timestamp'] <= .15
-                                       and fresh_window.get('address') == message.get('window')
-                                       and not provider.editable_focused()
-                                       and compositor.scroll_page(int(message['direction']), fresh_window))
+                        success = bool(
+                            state['enabled']
+                            and state['held']
+                            and state['cancel_at'] < message['timestamp']
+                            and 0 <= time.monotonic() - message['timestamp'] <= 0.15
+                            and fresh_window.get('address') == message.get('window')
+                            and not provider.editable_focused()
+                            and compositor.scroll_page(int(message['direction']), fresh_window)
+                        )
                     else:
-                        success = actuator.execute(message, lambda: state['enabled'] and not done.is_set(),
-                                                   lambda: state['cancel_at'], expected_cursor)
+                        success = actuator.execute(
+                            message,
+                            lambda: state['enabled'] and not done.is_set(),
+                            lambda: state['cancel_at'],
+                            expected_cursor,
+                        )
                 except (OSError, ValueError, KeyError, TypeError):
                     success = False
-                send({'kind': 'scroll_result' if message['kind'] == 'scroll' else 'result', 'success': success,
-                      'latency_ms': (time.monotonic()-message['timestamp'])*1000})
+                send(
+                    {
+                        'kind': 'scroll_result' if message['kind'] == 'scroll' else 'result',
+                        'success': success,
+                        'latency_ms': (time.monotonic() - message['timestamp']) * 1000,
+                    }
+                )
             try:
-                window, gaze = scan_requests.get(timeout=.02)
+                window, gaze = scan_requests.get(timeout=0.02)
             except queue.Empty:
                 continue
             targets, available = provider.discover(window, gaze)
@@ -172,7 +205,9 @@ def main():
         window.set_child(area)
         css = Gtk.CssProvider()
         css.load_from_data(b'window { background: transparent; }')
-        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
 
         def empty_input(*_):
             surface = window.get_surface()
@@ -180,8 +215,11 @@ def main():
                 surface.set_input_region(cairo.Region())
 
         window.connect('map', empty_input)
-        area.set_draw_func(lambda _, cr, w, h: paint(cr, w, h, state['view'],
-                                                   state['origin'], state['high_contrast']))
+        area.set_draw_func(
+            lambda _, cr, w, h: paint(
+                cr, w, h, state['view'], state['origin'], state['high_contrast']
+            )
+        )
 
         def hide_and_reset(cancel=True, force=False):
             if cancel:
@@ -210,10 +248,15 @@ def main():
                     raise ValueError('No displays')
                 monitor = state['monitor']
                 selected = next((m for m in monitors if m.get('name') == monitor), monitors[0])
-                geometry = {'name': selected['name'], 'x': selected['x'], 'y': selected['y'],
-                            'width': selected['width'] / selected['scale'],
-                            'height': selected['height'] / selected['scale'],
-                            'scale': selected['scale'], 'transform': selected.get('transform', 0)}
+                geometry = {
+                    'name': selected['name'],
+                    'x': selected['x'],
+                    'y': selected['y'],
+                    'width': selected['width'] / selected['scale'],
+                    'height': selected['height'] / selected['scale'],
+                    'scale': selected['scale'],
+                    'transform': selected.get('transform', 0),
+                }
                 if geometry['transform'] % 2:
                     geometry['width'], geometry['height'] = geometry['height'], geometry['width']
                 state['origin'] = (geometry['x'], geometry['y'])
@@ -225,24 +268,42 @@ def main():
                 if current.get('address') != state['window'].get('address'):
                     hide_and_reset()
                 state['window'] = current
-                send({'kind': 'context', 'window': current.get('address', ''), 'geometry': geometry})
+                send(
+                    {'kind': 'context', 'window': current.get('address', ''), 'geometry': geometry}
+                )
                 while not scan_results.empty():
                     scanned_window, targets, available, stamp, reason = scan_results.get_nowait()
                     if scanned_window.get('address') == current.get('address'):
-                        send({'kind': 'targets', 'window': current.get('address', ''),
-                              'targets': [asdict(t) for t in targets], 'timestamp': stamp,
-                              'available': available, 'reason': reason})
-                if now - state['last_scan'] >= (.18 if state['held'] else .35):
+                        send(
+                            {
+                                'kind': 'targets',
+                                'window': current.get('address', ''),
+                                'targets': [asdict(t) for t in targets],
+                                'timestamp': stamp,
+                                'available': available,
+                                'reason': reason,
+                            }
+                        )
+                if now - state['last_scan'] >= (0.18 if state['held'] else 0.35):
                     state['last_scan'] = now
-                    if current.get('pid') != args.owner_pid and current.get('monitor') == selected.get('id'):
+                    if current.get('pid') != args.owner_pid and current.get(
+                        'monitor'
+                    ) == selected.get('id'):
                         try:
                             scan_requests.put_nowait((current.copy(), state['gaze']))
                         except queue.Full:
                             pass
                     else:
-                        send({'kind': 'targets', 'window': current.get('address', ''),
-                              'targets': [], 'timestamp': now, 'available': False,
-                              'reason': 'Return to your browser to select'})
+                        send(
+                            {
+                                'kind': 'targets',
+                                'window': current.get('address', ''),
+                                'targets': [],
+                                'timestamp': now,
+                                'available': False,
+                                'reason': 'Return to your browser to select',
+                            }
+                        )
                 while not inbox.empty():
                     message = inbox.get_nowait()
                     state['last_packet'] = now
@@ -265,7 +326,9 @@ def main():
                         state['gaze'] = message.get('gaze')
                         state['high_contrast'] = bool(message.get('high_contrast'))
                         state['reduced_motion'] = bool(message.get('reduced_motion', True))
-                        window.set_visible(bool(state['view'].get('active') or state['view'].get('notice')))
+                        window.set_visible(
+                            bool(state['view'].get('active') or state['view'].get('notice'))
+                        )
                         area.queue_draw()
                     elif kind == 'monitor':
                         state['monitor'] = message.get('name')
@@ -287,20 +350,24 @@ def main():
                         except queue.Full:
                             pass
                     elif kind == 'baseline_move' and state['enabled'] and state['held']:
-                        if 0 <= now - message['timestamp'] <= .15:
+                        if 0 <= now - message['timestamp'] <= 0.15:
                             compositor.move(message['x'], message['y'])
                             state['cursor'] = compositor.query('cursorpos')
                 if state['view'].get('active'):
-                    opacity = 1 if state['reduced_motion'] else min(1, (now-state['shown_at'])/.12)
+                    opacity = (
+                        1 if state['reduced_motion'] else min(1, (now - state['shown_at']) / 0.12)
+                    )
                     area.set_opacity(opacity)
                     if opacity < 1:
                         area.queue_draw()
-                if state['held'] and now - state['last_packet'] > .5:
+                if state['held'] and now - state['last_packet'] > 0.5:
                     hide_and_reset()
                     send({'kind': 'command', 'name': 'cancel', 'reason': 'Controller unavailable'})
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 hide_and_reset()
-                send({'kind': 'unavailable', 'reason': f'Desktop unavailable: {type(exc).__name__}'})
+                send(
+                    {'kind': 'unavailable', 'reason': f'Desktop unavailable: {type(exc).__name__}'}
+                )
             return True
 
         GLib.timeout_add(40, tick)

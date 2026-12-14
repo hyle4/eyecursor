@@ -1,6 +1,7 @@
 """Pure gaze selection; never reads devices or sends desktop input."""
-from dataclasses import asdict, dataclass, field
+
 import math
+from dataclasses import asdict, dataclass, field
 
 
 @dataclass(frozen=True)
@@ -11,11 +12,17 @@ class Rect:
     height: float
 
     def distance(self, x, y):
-        return math.hypot(max(self.x - x, 0, x - self.x - self.width),
-                          max(self.y - y, 0, y - self.y - self.height))
+        return math.hypot(
+            max(self.x - x, 0, x - self.x - self.width),
+            max(self.y - y, 0, y - self.y - self.height),
+        )
 
     def usable(self):
-        return all(math.isfinite(v) for v in asdict(self).values()) and self.width > 0 and self.height > 0
+        return (
+            all(math.isfinite(v) for v in asdict(self).values())
+            and self.width > 0
+            and self.height > 0
+        )
 
 
 @dataclass(frozen=True)
@@ -28,8 +35,12 @@ class GazeSample:
     uncertainty: float = 80
 
     def fresh(self, now, maximum_age):
-        return (self.valid and not self.blink and 0 <= now - self.timestamp <= maximum_age
-                and all(math.isfinite(v) for v in (self.x, self.y, self.uncertainty)))
+        return (
+            self.valid
+            and not self.blink
+            and 0 <= now - self.timestamp <= maximum_age
+            and all(math.isfinite(v) for v in (self.x, self.y, self.uncertainty))
+        )
 
 
 @dataclass(frozen=True)
@@ -47,9 +58,15 @@ class TargetCandidate:
         bounds = Rect(**value['bounds'])
         if not bounds.usable():
             raise ValueError('Invalid target bounds')
-        return cls(str(value['identity']), str(value['window']), str(value['revision']),
-                   bounds, str(value.get('label', 'Control'))[:100],
-                   str(value.get('role', 'control')), str(value.get('action', 'activate')))
+        return cls(
+            str(value['identity']),
+            str(value['window']),
+            str(value['revision']),
+            bounds,
+            str(value.get('label', 'Control'))[:100],
+            str(value.get('role', 'control')),
+            str(value.get('action', 'activate')),
+        )
 
 
 @dataclass(frozen=True)
@@ -77,8 +94,14 @@ class InteractionSession:
 
 
 class SonarEngine:
-    def __init__(self, acquisition_ms=180, hysteresis_ms=120, sample_age_ms=150,
-                 radius=80, blink_grace_ms=300):
+    def __init__(
+        self,
+        acquisition_ms=180,
+        hysteresis_ms=120,
+        sample_age_ms=150,
+        radius=80,
+        blink_grace_ms=300,
+    ):
         self.acquisition = acquisition_ms / 1000
         self.hysteresis = hysteresis_ms / 1000
         self.maximum_age = sample_age_ms / 1000
@@ -112,8 +135,16 @@ class SonarEngine:
             self.cancel('Target changed')
 
     def _current(self, target):
-        return next((t for t in self.targets if t.identity == target.identity
-                     and t.revision == target.revision and t.window == target.window), None)
+        return next(
+            (
+                t
+                for t in self.targets
+                if t.identity == target.identity
+                and t.revision == target.revision
+                and t.window == target.window
+            ),
+            None,
+        )
 
     def press(self, now):
         if self.paused or (self.session and self.session.held):
@@ -128,8 +159,17 @@ class SonarEngine:
             self.session.ready = False
             self.session.selected = self.session.pending = None
             self.session.reason = reason
-            self.session.notice_until = self.last_now + .8 if reason in (
-                'Use mouse here', 'Tracking unavailable', 'Target changed', 'Use page keys here') else 0
+            self.session.notice_until = (
+                self.last_now + 0.8
+                if reason
+                in (
+                    'Use mouse here',
+                    'Tracking unavailable',
+                    'Target changed',
+                    'Use page keys here',
+                )
+                else 0
+            )
 
     def pause(self, value=True):
         self.paused = value
@@ -159,7 +199,10 @@ class SonarEngine:
             session.ready = False
             session.pending = None
             session.reason = 'Waiting for eyes to reopen'
-            if now - self.blink_since > self.blink_grace or now - self.sample.timestamp > self.maximum_age:
+            if (
+                now - self.blink_since > self.blink_grace
+                or now - self.sample.timestamp > self.maximum_age
+            ):
                 self.cancel('Tracking unavailable')
             return
         if not self.sample.fresh(now, self.maximum_age):
@@ -170,9 +213,16 @@ class SonarEngine:
             session.reason = 'Scrolling · release to stop'
             return
         radius = min(160, max(48, self.radius, self.sample.uncertainty))
-        candidates = [t for t in self.targets if t.bounds.distance(self.sample.x, self.sample.y) <= radius]
-        candidates.sort(key=lambda t: (t.bounds.distance(self.sample.x, self.sample.y),
-                                       t.bounds.width * t.bounds.height, t.identity))
+        candidates = [
+            t for t in self.targets if t.bounds.distance(self.sample.x, self.sample.y) <= radius
+        ]
+        candidates.sort(
+            key=lambda t: (
+                t.bounds.distance(self.sample.x, self.sample.y),
+                t.bounds.width * t.bounds.height,
+                t.identity,
+            )
+        )
         session.candidates = candidates
         if not candidates and not session.manual_choice:
             session.ready = False
@@ -213,7 +263,11 @@ class SonarEngine:
             return
         if not self.sample.fresh(now, self.maximum_age):
             return
-        index = session.candidates.index(session.selected) if session.selected in session.candidates else -1
+        index = (
+            session.candidates.index(session.selected)
+            if session.selected in session.candidates
+            else -1
+        )
         session.selected = session.candidates[(index + direction) % len(session.candidates)]
         session.pending = session.selected
         session.manual_choice, session.ready = True, True
@@ -236,9 +290,15 @@ class SonarEngine:
         if not session or not session.held:
             return None
         session.held = False
-        if (session.cancelled or session.scrolling or not session.ready or not session.selected
-                or not self.sample.fresh(now, self.maximum_age)
-                or session.window != self.window or self._current(session.selected) is None):
+        if (
+            session.cancelled
+            or session.scrolling
+            or not session.ready
+            or not session.selected
+            or not self.sample.fresh(now, self.maximum_age)
+            or session.window != self.window
+            or self._current(session.selected) is None
+        ):
             return None
         intent = ActionIntent(session.number, session.selected, now)
         session.ready = False
@@ -248,19 +308,33 @@ class SonarEngine:
         session = self.session
         active = bool(session and session.held and not session.cancelled)
         selected = session.selected if active else None
-        notice = bool(session and session.held and session.cancelled and self.last_now < session.notice_until)
-        return {'active': active, 'notice': notice, 'state': 'Paused' if self.paused else (
-                    'Scrolling' if active and session.scrolling else 'Selecting' if active else 'Ready'),
-                'message': session.reason if session and session.held else (
-                    'Paused' if self.paused else f'Hold {self.trigger_label} to select'),
-                'ready': bool(active and session.ready),
-                'selected': asdict(selected) if selected else None,
-                'alternatives': [asdict(t) for t in (session.candidates if active else [])
-                                 if not selected or t.identity != selected.identity][:3]}
+        notice = bool(
+            session and session.held and session.cancelled and self.last_now < session.notice_until
+        )
+        return {
+            'active': active,
+            'notice': notice,
+            'state': 'Paused'
+            if self.paused
+            else (
+                'Scrolling' if active and session.scrolling else 'Selecting' if active else 'Ready'
+            ),
+            'message': session.reason
+            if session and session.held
+            else ('Paused' if self.paused else f'Hold {self.trigger_label} to select'),
+            'ready': bool(active and session.ready),
+            'selected': asdict(selected) if selected else None,
+            'alternatives': [
+                asdict(t)
+                for t in (session.candidates if active else [])
+                if not selected or t.identity != selected.identity
+            ][:3],
+        }
 
 
 class ActionDispatcher:
     """One attempt per gesture, including failed or uncertain attempts."""
+
     def __init__(self, execute, enabled=False):
         self.execute, self.enabled, self.last_session = execute, enabled, 0
 

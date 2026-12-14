@@ -1,30 +1,31 @@
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
+
+from eyecursor.bridge import Bridge, MemoryBridge, packet
 from eyecursor.calibration import CalibrationSession, profile_path, write_profile
 from eyecursor.config import ConfigManager
 from eyecursor.filters import PointSmoother
-from eyecursor.bridge import Bridge, MemoryBridge, packet
 
 
 class BaselineTests(unittest.TestCase):
     def test_filters_keep_live_settings_and_normalization(self):
-        smoother = PointSmoother(.01, .5, 1000, 500, asymmetric=False)
+        smoother = PointSmoother(0.01, 0.5, 1000, 500, asymmetric=False)
         smoother.update(10, (100, 100))
         smoother.configure(min_cutoff=4, beta=1)
         smoother.update(10.03, (120, 120))
         self.assertEqual(smoother.filter_x.min_cutoff, 4)
         self.assertEqual(smoother.filter_y.min_cutoff, 4)
-        self.assertEqual(smoother.filter_x.beta, .001)
-        self.assertEqual(smoother.filter_y.beta, .002)
+        self.assertEqual(smoother.filter_x.beta, 0.001)
+        self.assertEqual(smoother.filter_y.beta, 0.002)
         self.assertEqual(smoother.update(11, (900, 400)), (900, 400))
 
 
 class SettingsTests(unittest.TestCase):
     def test_legacy_key_migration_and_atomic_roundtrip(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)/'settings.json'
+            path = Path(directory) / 'settings.json'
             path.write_text('{"dwell_time_sec": 2.5}')
             config = ConfigManager(path)
             self.assertEqual(config.get('dwell_time_seconds'), 2.5)
@@ -35,19 +36,24 @@ class SettingsTests(unittest.TestCase):
 
     def test_invalid_and_corrupt_settings_fail_closed(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)/'settings.json'
+            path = Path(directory) / 'settings.json'
             path.write_text('invalid json')
             config = ConfigManager(path)
             self.assertFalse(config.get('actuation_enabled'))
-            for key, value in [('sample_age_ms', 2000), ('sample_age_ms', float('nan')),
-                               ('acquisition_ms', True), ('theme', 'unknown'),
-                               ('actuation_enabled', 1), ('camera_index', 1.5)]:
+            for key, value in [
+                ('sample_age_ms', 2000),
+                ('sample_age_ms', float('nan')),
+                ('acquisition_ms', True),
+                ('theme', 'unknown'),
+                ('actuation_enabled', 1),
+                ('camera_index', 1.5),
+            ]:
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                     config.set(key, value)
 
     def test_configuration_does_not_write_on_import_or_load(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)/'missing.json'
+            path = Path(directory) / 'missing.json'
             ConfigManager(path)
             self.assertFalse(path.exists())
 
@@ -58,7 +64,7 @@ class CalibrationTests(unittest.TestCase):
         now = 10
         events = []
         while not session.complete:
-            now += .04
+            now += 0.04
             event = session.collect([1, 2], session.point, now)
             if event:
                 events.append(event)
@@ -103,13 +109,13 @@ class TransportTests(unittest.TestCase):
             path = Path(directory)
             path.chmod(0o755)
             with self.assertRaises(ValueError):
-                Bridge(path/'control.sock').start()
+                Bridge(path / 'control.sock').start()
             self.assertEqual(path.stat().st_mode & 0o777, 0o755)
 
     def test_packets_are_versioned_and_bounded(self):
         self.assertEqual(json.loads(packet({'kind': 'command'}))['version'], 1)
         with self.assertRaises(ValueError):
-            packet({'data': 'x'*300000})
+            packet({'data': 'x' * 300000})
         with self.assertRaises(ValueError):
             packet({'data': float('nan')})
 
@@ -127,7 +133,9 @@ class CameraFreshnessTests(unittest.TestCase):
         import sys
         from types import SimpleNamespace
         from unittest.mock import Mock, patch
+
         from eyecursor.camera import Camera
+
         camera = Camera()
         device = Mock()
         device.isOpened.return_value = True
@@ -146,20 +154,31 @@ class CameraFreshnessTests(unittest.TestCase):
         import sys
         from types import SimpleNamespace
         from unittest.mock import patch
+
         from eyecursor.camera import Camera
+
         camera = Camera()
+
         class Device:
             reads = 0
             released = False
-            def isOpened(self): return True
-            def set(self, *_): pass
+
+            def isOpened(self):
+                return True
+
+            def set(self, *_):
+                pass
+
             def read(self):
                 self.reads += 1
                 if self.reads == 1:
                     return True, 'frame'
                 camera.stop_event.set()
                 return False, None
-            def release(self): self.released = True
+
+            def release(self):
+                self.released = True
+
         device = Device()
         api = SimpleNamespace(VideoCapture=lambda _: device, CAP_PROP_BUFFERSIZE=38)
         with patch.dict(sys.modules, {'cv2': api}):

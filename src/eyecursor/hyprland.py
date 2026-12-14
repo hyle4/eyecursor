@@ -1,8 +1,9 @@
 """Small Hyprland IPC client. No subprocess is started per gaze frame."""
+
 import json
 import os
-from pathlib import Path
 import socket
+from pathlib import Path
 
 
 class Hyprland:
@@ -15,7 +16,7 @@ class Hyprland:
 
     def request(self, request):
         with socket.socket(socket.AF_UNIX) as client:
-            client.settimeout(.15)
+            client.settimeout(0.15)
             client.connect(str(self.path))
             client.sendall(request.encode())
             chunks, size = [], 0
@@ -34,15 +35,23 @@ class Hyprland:
 
     def reset_submap(self):
         # Only release our own input scope, preserving unrelated user submaps.
-        self.request('eval if hl.get_current_submap() == "eyecursor-preview" then '
-                     'hl.dispatch(hl.dsp.submap("reset")) end')
+        self.request(
+            'eval if hl.get_current_submap() == "eyecursor-preview" then '
+            'hl.dispatch(hl.dsp.submap("reset")) end'
+        )
 
     def scroll_page(self, direction, window):
-        if 'chromium' not in window.get('class', '').lower() and 'firefox' not in window.get('class', '').lower():
+        if (
+            'chromium' not in window.get('class', '').lower()
+            and 'firefox' not in window.get('class', '').lower()
+        ):
             return False
         key = 'Next' if direction > 0 else 'Prior'
         # sendshortcut is the installed compositor IPC dispatcher (not shell syntax).
-        return self.request(f'dispatch sendshortcut ,{key},address:{window["address"]}').strip() == 'ok'
+        return (
+            self.request(f'dispatch sendshortcut ,{key},address:{window["address"]}').strip()
+            == 'ok'
+        )
 
     def move(self, x, y):
         return self.request(f'dispatch movecursor {int(x)} {int(y)}').strip() == 'ok'

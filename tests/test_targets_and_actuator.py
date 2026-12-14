@@ -1,9 +1,10 @@
+import unittest
 from dataclasses import asdict
 from types import SimpleNamespace
-import unittest
+
+from eyecursor.actuator import NativeActuator
 from eyecursor.sonar import Rect
 from eyecursor.targets import AccessibleTargets, transform_bounds
-from eyecursor.actuator import NativeActuator
 
 
 class States:
@@ -15,7 +16,9 @@ class States:
 
 
 class Node:
-    def __init__(self, name='Link', role='link', action=True, bounds=None, children=(), visible=True):
+    def __init__(
+        self, name='Link', role='link', action=True, bounds=None, children=(), visible=True
+    ):
         self.name, self.role, self.action = name, role, action
         self.bounds = bounds or Rect(100, 100, 50, 30)
         self.children = children
@@ -26,29 +29,54 @@ class Node:
         self.fail_action = False
         self.parent = None
 
-    def get_process_id(self): return 42
-    def get_state_set(self): return States(self.states)
-    def get_role_name(self): return self.role
-    def get_component_iface(self): return self
-    def get_action_iface(self): return self if self.action else None
+    def get_process_id(self):
+        return 42
+
+    def get_state_set(self):
+        return States(self.states)
+
+    def get_role_name(self):
+        return self.role
+
+    def get_component_iface(self):
+        return self
+
+    def get_action_iface(self):
+        return self if self.action else None
+
     def get_extents(self, coord):
         if self.on_extents:
             self.on_extents()
         return self.bounds
-    def get_n_actions(self): return 1
-    def get_action_name(self, index): return 'click'
-    def get_name(self): return self.name
-    def get_child_count(self): return len(self.children)
-    def get_child_at_index(self, index): return self.children[index]
-    def get_parent(self): return self.parent
+
+    def get_n_actions(self):
+        return 1
+
+    def get_action_name(self, index):
+        return 'click'
+
+    def get_name(self):
+        return self.name
+
+    def get_child_count(self):
+        return len(self.children)
+
+    def get_child_at_index(self, index):
+        return self.children[index]
+
+    def get_parent(self):
+        return self.parent
+
     def get_accessible_at_point(self, x, y, coord):
         for child in self.children:
             if child.bounds.distance(x, y) == 0:
                 return child
         return self
+
     def grab_focus(self):
         self.calls += 1
         return True
+
     def do_action(self, index):
         self.calls += 1
         if self.fail_action:
@@ -57,11 +85,18 @@ class Node:
 
 
 def fake_api(frame):
-    states = SimpleNamespace(**{k.upper(): k for k in ['showing', 'visible', 'enabled',
-                                                     'sensitive', 'active', 'focused', 'editable']})
-    return SimpleNamespace(StateType=states, CoordType=SimpleNamespace(WINDOW='window'),
-                           set_timeout=lambda *_: None,
-                           get_desktop=lambda _: Node(children=[Node(children=[frame])]))
+    states = SimpleNamespace(
+        **{
+            k.upper(): k
+            for k in ['showing', 'visible', 'enabled', 'sensitive', 'active', 'focused', 'editable']
+        }
+    )
+    return SimpleNamespace(
+        StateType=states,
+        CoordType=SimpleNamespace(WINDOW='window'),
+        set_timeout=lambda *_: None,
+        get_desktop=lambda _: Node(children=[Node(children=[frame])]),
+    )
 
 
 class Compositor:
@@ -75,13 +110,20 @@ class Compositor:
 
 class TargetFixture:
     def setUp(self):
-        self.window = {'address': 'browser', 'pid': 42, 'at': [1280, 20],
-                       'size': [800, 600], 'title': 'Browser', 'class': 'chromium'}
+        self.window = {
+            'address': 'browser',
+            'pid': 42,
+            'at': [1280, 20],
+            'size': [800, 600],
+            'title': 'Browser',
+            'class': 'chromium',
+        }
         self.link = Node()
         self.frame = Node('Browser', 'frame', False, Rect(0, 0, 800, 600), [self.link])
         self.frame.states.add('active')
         self.link.parent = self.frame
         self.provider = AccessibleTargets(fake_api(self.frame))
+
 
 class TargetTests(TargetFixture, unittest.TestCase):
     def test_window_coordinates_are_not_scaled_twice(self):
@@ -90,7 +132,9 @@ class TargetTests(TargetFixture, unittest.TestCase):
 
     def test_offscreen_rectangles_rejected_and_partial_rectangles_clipped(self):
         self.assertIsNone(transform_bounds(Rect(-100, 100, 20, 20), self.window))
-        self.assertEqual(transform_bounds(Rect(-10, 100, 50, 20), self.window), Rect(1280, 120, 40, 20))
+        self.assertEqual(
+            transform_bounds(Rect(-10, 100, 50, 20), self.window), Rect(1280, 120, 40, 20)
+        )
 
     def test_discovery_excludes_hidden_and_readonly_text(self):
         hidden = Node(visible=False)
@@ -149,7 +193,9 @@ class ActuatorTests(TargetFixture, unittest.TestCase):
         self.assertFalse(self.execute(cursor={'x': 31, 'y': 40}))
 
     def test_context_rechecked_immediately_before_dispatch(self):
-        self.link.on_extents = lambda: setattr(self.compositor, 'window', dict(self.window, address='other'))
+        self.link.on_extents = lambda: setattr(
+            self.compositor, 'window', dict(self.window, address='other')
+        )
         self.assertFalse(self.execute())
         self.assertEqual(self.link.calls, 0)
 

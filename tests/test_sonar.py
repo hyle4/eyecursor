@@ -1,7 +1,8 @@
 import math
 import unittest
 from dataclasses import replace
-from eyecursor.sonar import Rect, GazeSample, TargetCandidate, SonarEngine, ActionDispatcher
+
+from eyecursor.sonar import ActionDispatcher, GazeSample, Rect, SonarEngine, TargetCandidate
 
 
 def target(identity='a', x=100, revision='1'):
@@ -26,7 +27,7 @@ class SonarTests(unittest.TestCase):
 
     def test_reading_has_no_preview_or_intent(self):
         for tick in range(100):
-            self.feed(10 + tick*.03, x=120 + tick)
+            self.feed(10 + tick * 0.03, x=120 + tick)
             self.assertFalse(self.engine.view()['active'])
         self.assertIsNone(self.engine.release(13))
 
@@ -161,9 +162,11 @@ class SonarTests(unittest.TestCase):
     def test_dispatcher_failure_does_not_retry(self):
         self.ready()
         calls = []
+
         def failed(intent):
             calls.append(intent)
             raise TimeoutError()
+
         dispatcher = ActionDispatcher(failed, True)
         intent = self.engine.release(10.2)
         with self.assertRaises(TimeoutError):
