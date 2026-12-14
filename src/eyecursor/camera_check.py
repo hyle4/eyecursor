@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Text-only camera health; no image leaves the tracking process."""
 
 import time

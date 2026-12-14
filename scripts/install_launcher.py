@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Stage, install or remove a source-linked application launcher, optionally start it."""
 
 import argparse

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Local browsing playground. Selection here cannot act on another application."""
 
 import hashlib

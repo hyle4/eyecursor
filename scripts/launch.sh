@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Run the current checkout, restarting an existing launcher instance to load edits.
 set -euo pipefail
 EYECURSOR_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"

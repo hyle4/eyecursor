@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The system-Python contract: these modules import with the standard library alone.
 
 Standard library only itself, because it also runs under ``python -m unittest`` on 3.13 and 3.14.

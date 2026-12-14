@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Session-wide test isolation and automatic markers.
 
 The environment is prepared at import time, not in a fixture: ``eyecursor.bridge`` and

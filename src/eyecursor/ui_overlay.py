@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Small, resizable settings window; ordinary reading has no persistent sidebar."""
 
 from typing import Any, Protocol

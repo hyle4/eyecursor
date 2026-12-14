@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Bootstrap, install.sh, soak and shell-script hygiene, all against a temporary home."""
 
 import io

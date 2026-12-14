@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """View-model to widget text. Text is built by pure functions and only pushed when it changes."""
 
 from collections.abc import Callable

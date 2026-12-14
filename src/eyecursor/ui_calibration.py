@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Reusable, pauseable calibration with progress and an independent quality gate."""
 
 from collections.abc import Mapping

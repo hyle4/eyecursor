@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """CLI and accessible-switch entry point; standard library only.
 
 Exits 0 only when the running Eyecursor acknowledged the command.

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Version-pinned EyeGestures feature adapter with one calibrated prediction per frame.
 
 Avoids the upstream 20-frame moving average and per-frame model-fitting threads.

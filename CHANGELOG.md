@@ -27,6 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributing guide with DCO sign-off, security policy, support and
   governance notes, issue and pull request templates, citation metadata, third
   party notices and REUSE-compliant licensing.
+- A documentation site (MkDocs Material) covering installation, daily use,
+  calibration, desktop integration, troubleshooting, the evaluation protocol,
+  architecture, privacy, accessibility and the security model.
+- GitHub Actions CI (lint, strict typing, tests with an 85% coverage gate,
+  standard-library helper tests on Python 3.12-3.14, build checks and a
+  dependency audit), CodeQL, OpenSSF Scorecard, dependency review, zizmor,
+  Dependabot, pre-commit hooks, and a release workflow that publishes an SBOM
+  and build-provenance attestations.
+- Property-based tests for the sonar engine, the control socket and the gaze
+  filters.
 
 ### Changed
 
@@ -37,7 +47,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The installers are complete and reversible: they escape systemd specifiers,
   roll back if `daemon-reload` fails, and the uninstaller removes bindings, the
   user unit, the launcher entry and old backups without needing a live
-  compositor. Setup is uv-first and launch logs rotate.
+  compositor. Setup is uv-first and launch logs rotate. Installing and
+  uninstalling keeps symlinked (dotfile-managed) bindings and restores them
+  byte for byte, supports non-ASCII checkout paths, and refuses checkout paths
+  that systemd cannot start before changing anything.
+- Each control-socket connection carries exactly one command; at the client
+  cap the oldest command connection is evicted, and switch commands get a
+  bounded share of the queue so they cannot starve the desktop helper.
 - Pinned MediaPipe to 0.10.21 (the last release that provides the legacy Face
   Mesh solution that EyeGestures 3.2.4 needs) together with NumPy 1.x, because
   MediaPipe 0.10.14 is no longer available on PyPI and clean installs failed to
@@ -75,6 +91,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Malformed helper or worker messages are dropped without losing the rest of
   the queue, and worker output is split into lines before size limits apply.
 - `eyecursor-ctl` starts faster because the package version is resolved lazily.
+- Malformed numbers (integers too large for a float, a NaN first sample, jumps
+  too large for floating point, boolean target bounds) no longer crash or
+  poison the gaze filter, the worker reader or the desktop helper.
 
 ### Removed
 
@@ -90,6 +109,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hardened the local control socket against same-user clients that could
   disable control (see **Fixed**).
 - Calibration profiles are written to a private directory.
+- `eyecursor-ctl` verifies that the control socket belongs to the current user.
+- Known advisory PYSEC-2026-1805 (protobuf) cannot be fixed while MediaPipe
+  0.10.21 requires protobuf below 5; Eyecursor does not use the affected API.
+  See [SECURITY.md](SECURITY.md).
 
 ## [0.2.0]
 

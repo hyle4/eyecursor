@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Spell-check configuration for https://github.com/crate-ci/typos
 # Run with `uvx typos`; add real domain vocabulary below instead of rewording prose.
 

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Property tests for the bridge: framing, and a server that survives any client.
 
 Each hostile payload and each valid command travels on its own connection: the server takes one

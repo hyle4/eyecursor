@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Private, bounded, versioned local IPC between Qt, the desktop helper, and switches.
 
 Every client failure is isolated to that client: a malformed, oversized, idle, or hostile peer is

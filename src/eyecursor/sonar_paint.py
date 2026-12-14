@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Shared sonar overlay drawing.
 
 The geometry, colour and label helpers are pure and stdlib-only, so the native desktop helper

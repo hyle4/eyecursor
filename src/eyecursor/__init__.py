@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Eyecursor Sonar: quiet gaze targeting with deliberate confirmation.
 
 This package must stay importable with the standard library alone: the desktop

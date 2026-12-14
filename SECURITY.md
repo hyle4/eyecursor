@@ -91,3 +91,13 @@ Out of scope:
   with full desktop access, beyond what the items above describe.
 - Inaccurate gaze estimation or missed targets (use the bug tracker).
 - Denial of service by physically covering the camera.
+
+## Known dependency advisories
+
+- **PYSEC-2026-1805 / CVE-2026-0994 (protobuf `ParseDict` recursion).** The fix
+  is in protobuf 5.29.6 and later, but MediaPipe 0.10.21 requires protobuf
+  below 5. Eyecursor Sonar never passes untrusted JSON to protobuf; MediaPipe
+  only loads the model files bundled in its own wheel. The CI dependency audit
+  ignores this one advisory and nothing else. The ignore will be removed when
+  the MediaPipe pin can move, which is tracked with the move away from
+  EyeGestures' legacy Face Mesh dependency.

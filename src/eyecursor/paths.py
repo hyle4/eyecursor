@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 Eyecursor Sonar contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Filesystem locations shared by every Eyecursor process.
 
 Locations follow the XDG Base Directory specification. This module uses the

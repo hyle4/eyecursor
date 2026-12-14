@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "eyecursor-sonar"
-version = "0.2.0"
+version = "0.3.0"
 description = "Quiet gaze targeting with deliberate key or switch confirmation for Linux Wayland desktops"
 readme = "README.md"
 license = "GPL-3.0-or-later"
