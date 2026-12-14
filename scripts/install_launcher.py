@@ -47,8 +47,8 @@ def entry_escape(value: str | os.PathLike[str]) -> str:
 
 def exec_argument(value: str | os.PathLike[str]) -> str:
     value = str(value)
-    if '\n' in value or '\r' in value:
-        raise ValueError('Launcher paths cannot contain line breaks')
+    if any(ord(character) < 0x20 or ord(character) == 0x7F for character in value):
+        raise ValueError('Launcher paths cannot contain line breaks or control characters')
     value = value.replace('%', '%%')
     for character in ('\\', '"', '`', '$'):
         value = value.replace(character, '\\' + character)
@@ -78,6 +78,8 @@ Exec={exec_argument(root / 'scripts/run.sh')} --demo
 
 
 def install(destination: Path, content: str) -> Path | None:
+    if destination.is_symlink() and destination.resolve().exists():
+        destination = destination.resolve()  # write through a dotfile-managed link
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists() and destination.read_text() == content:
         return None

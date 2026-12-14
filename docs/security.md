@@ -55,6 +55,13 @@ besides its own windows.
   they cannot starve the desktop helper's messages.
 - **Short socket paths** are enforced so the address cannot be truncated or confused.
 
+**Residual risk.** A process running as your user can always interfere with your own
+session, so the socket guarantees that such a process cannot *crash* Sonar or make it act
+without your release. It does not guarantee availability against one: a tight loop of
+connections, a client that keeps every command name busy, or one that claims the helper
+role first can make switch commands fail with a "Busy" or "unavailable" error until it
+stops. Sonar recovers as soon as it does.
+
 The desktop helper and the tracking worker also validate the shape of every message they
 receive and drop malformed ones without losing the rest of the stream.
 

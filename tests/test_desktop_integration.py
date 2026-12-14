@@ -120,6 +120,11 @@ class DeploymentTests(unittest.TestCase):
             [{'key': 'F8', 'modmask': 0, 'submap': '', 'description': 'Sonar: preview'}], 'F8'
         )
 
+    def test_conflicts_tolerate_null_fields_from_hyprctl(self) -> None:
+        bind = {'key': 'F7', 'modmask': 0, 'submap': None, 'description': None}
+        with self.assertRaises(ValueError):
+            validate_conflicts([bind], 'F7')
+
     def test_invalid_trigger_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             render_bindings(key='F8"; injected()')
@@ -326,6 +331,8 @@ class FidelityTests(unittest.TestCase):
             'trailing blank lines': OMARCHY_BINDINGS.encode() + b'\n\n\n',
             'form feed': b'o.bind("SUPER + X", "Example", "true")\n\x0c\n',
             'unicode': 'o.bind("SUPER + X", "Café", "true")\n'.encode(),
+            'no final newline': b'-- mine\no.bind("SUPER + X", "Example", "true")',
+            'crlf without final newline': b'-- mine\r\no.bind("SUPER + X", "Example", "true")',
         }
         for name, original in cases.items():
             with self.subTest(name), sandbox() as box, redirect_stdout(io.StringIO()):
@@ -348,6 +355,51 @@ class FidelityTests(unittest.TestCase):
             self.assertEqual(main(['--uninstall']), 0)
             self.assertTrue(box.bindings.is_symlink())
             self.assertEqual(dotfiles.read_text(), OMARCHY_BINDINGS)
+
+    def test_reinstall_without_a_final_newline_is_idempotent(self) -> None:
+        with sandbox() as box:
+            original = b'o.bind("SUPER + X", "Example", "true")'
+            box.bindings.write_bytes(original)
+            install_desktop('F7')
+            self.assertEqual(box.bindings.read_bytes(), original + b'\n' + MARKER.encode())
+            self.assertIsNone(install_desktop('F7'))
+
+    def test_rollback_keeps_dangling_symlinks_and_removes_what_it_wrote(self) -> None:
+        with sandbox() as box, mock.patch.dict(os.environ, {'FAKE_CONFIGERRORS': 'bad lua'}):
+            elsewhere = box.home / 'dotfiles/hypr/eyecursor.lua'
+            box.module.symlink_to(elsewhere)
+            with self.assertRaises(RuntimeError):
+                install_desktop('F7')
+            self.assertTrue(box.module.is_symlink())
+            self.assertFalse(elsewhere.exists())
+            self.assertEqual(box.bindings.read_text(), OMARCHY_BINDINGS)
+
+    def test_symlink_loops_are_refused_before_any_change(self) -> None:
+        with sandbox() as box:
+            box.module.symlink_to(box.module)
+            with self.assertRaisesRegex(ValueError, 'symlink loop'):
+                install_desktop('F7')
+            self.assertTrue(box.module.is_symlink())
+            self.assertEqual(box.bindings.read_text(), OMARCHY_BINDINGS)
+            self.assertEqual(box.backups(), [])
+            self.assertNotIn('hyprctl reload', box.calls())
+
+    def test_launcher_writes_through_a_symlink(self) -> None:
+        with sandbox() as box:
+            destination = install_launcher.launcher_destination()
+            dotfile = box.home / 'dotfiles/eyecursor-sonar.desktop'
+            dotfile.parent.mkdir(parents=True, exist_ok=True)
+            dotfile.write_text('old\n')
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.symlink_to(dotfile)
+            install_launcher.install(destination, 'new\n')
+            self.assertTrue(destination.is_symlink())
+            self.assertEqual(dotfile.read_text(), 'new\n')
+
+    def test_launcher_paths_refuse_control_characters(self) -> None:
+        for value in ('/tmp/a\tb', '/tmp/a\nb', '/tmp/a\x7fb'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                install_launcher.exec_argument(value)
 
     def test_failed_installs_do_not_accumulate_backups(self) -> None:
         with sandbox() as box, mock.patch.dict(os.environ, {'FAKE_DAEMON_RELOAD_RC': '1'}):

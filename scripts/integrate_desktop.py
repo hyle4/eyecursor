@@ -15,6 +15,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -136,8 +137,8 @@ def validate_conflicts(binds: list[dict[str, Any]], key: str) -> None:
         for b in binds
         if b.get('key') == key
         and b.get('modmask') in masks
-        and b.get('submap', '') in ('', 'reset')
-        and 'Sonar:' not in b.get('description', '')
+        and (b.get('submap') or '') in ('', 'reset')
+        and 'Sonar:' not in str(b.get('description') or '')
     ]
     if conflicts:
         raise ValueError(
@@ -191,13 +192,30 @@ def warn(message: str) -> None:
     print(f'Warning: {message}', file=sys.stderr)
 
 
-def write_atomic(path: Path, data: str | bytes) -> None:
-    """Replace ``path``'s content atomically, writing through symlinks (dotfile managers)."""
-    target = path.resolve() if path.is_symlink() else path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(f'.{target.name}.eyecursor-tmp')
+def write_target(path: Path) -> Path:
+    """The file that writing ``path`` changes: the end of its symlink chain (dotfile managers)."""
+    if not path.is_symlink():
+        return path
     try:
-        temporary.write_bytes(data.encode() if isinstance(data, str) else data)
+        target = path.resolve()
+    except (OSError, RuntimeError):  # Python 3.12 raises RuntimeError on a loop
+        target = path
+    if target.is_symlink():
+        raise ValueError(f'{path} is a symlink loop; fix it and install again')
+    return target
+
+
+def write_atomic(path: Path, data: str | bytes) -> None:
+    """Replace ``path``'s content atomically, writing through symlinks."""
+    target = write_target(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, name = tempfile.mkstemp(
+        dir=target.parent, prefix=f'.{target.name}.', suffix='.eyecursor-tmp'
+    )
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, 'wb') as stream:
+            stream.write(data.encode() if isinstance(data, str) else data)
         if target.exists():
             shutil.copymode(target, temporary)
         else:
@@ -208,16 +226,21 @@ def write_atomic(path: Path, data: str | bytes) -> None:
 
 
 def snapshot(*files: Path) -> dict[Path, bytes | None]:
-    """Exact bytes of each file (``None`` when absent), for byte-identical rollback."""
-    return {path: path.read_bytes() if path.exists() else None for path in files}
+    """Exact bytes of each file that a write would change (``None`` when absent).
+
+    Keys are the real write targets, so rolling back never removes a user's symlink and never
+    leaves a generated file behind a dangling one.
+    """
+    targets = [write_target(path) for path in files]
+    return {target: target.read_bytes() if target.exists() else None for target in targets}
 
 
 def restore(saved: dict[Path, bytes | None]) -> None:
-    for path, data in saved.items():
+    for target, data in saved.items():
         if data is None:
-            path.unlink(missing_ok=True)
+            target.unlink(missing_ok=True)
         else:
-            write_atomic(path, data)
+            write_atomic(target, data)
 
 
 def prune_backups(directory: Path, keep: int = KEEP_BACKUPS) -> list[Path]:
@@ -233,15 +256,31 @@ def _managed(line: bytes) -> bool:
     return line.strip() == MARKER.encode() or line.strip().startswith(MODULE_REQUIRE.encode())
 
 
+def _without_line_ending(line: bytes) -> bytes:
+    for ending in (b'\r\n', b'\n', b'\r'):
+        if line.endswith(ending):
+            return line[: -len(ending)]
+    return line
+
+
 def strip_managed_line(data: bytes) -> bytes:
-    """Remove only the managed line, keeping every other byte (line endings included)."""
-    return b''.join(line for line in data.splitlines(keepends=True) if not _managed(line))
+    """Remove only the managed line, keeping every other byte (line endings included).
+
+    A managed last line without a line ending was added to a file that did not end with one,
+    so the line break placed before it is taken back as well.
+    """
+    lines = data.splitlines(keepends=True)
+    kept = [line for line in lines if not _managed(line)]
+    if kept and lines and _managed(lines[-1]) and lines[-1] == _without_line_ending(lines[-1]):
+        kept[-1] = _without_line_ending(kept[-1])
+    return b''.join(kept)
 
 
 def add_managed_line(data: bytes) -> bytes:
+    """Append the managed line, keeping whether the file ends with a line break."""
     kept = strip_managed_line(data)
-    if kept and not kept.endswith((b'\n', b'\r')):
-        kept += b'\n'
+    if kept and kept == _without_line_ending(kept):
+        return kept + b'\n' + MARKER.encode()
     return kept + MARKER.encode() + b'\n'
 
 
@@ -297,7 +336,7 @@ def install_desktop(key: str, root: Path = ROOT) -> Path | None:
         raise RuntimeError(f'hyprctl -j binds failed: {_detail(listing)}')
     validate_conflicts(json.loads(listing.stdout), key)
     saved = snapshot(bindings, module, unit)
-    before = saved[bindings] or b''
+    before = saved[write_target(bindings)] or b''
     updated = add_managed_line(before)
     lua = render_bindings(root, key)
     service = render_service(root)
