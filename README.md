@@ -1,85 +1,151 @@
 # Eyecursor Sonar
 
-Gaze proposes a nearby control. Holding a key reveals a stable target; releasing confirms one action. Reading produces no pointer movement, clicks, gaze marker, or automatic scrolling.
+**Quiet gaze targeting for Linux Wayland desktops: gaze proposes a nearby control, holding a key shows a stable preview, and releasing the key confirms exactly one action.**
 
-## Try the local playground
+[![CI](https://github.com/hyle4/eyecursor/actions/workflows/ci.yml/badge.svg)](https://github.com/hyle4/eyecursor/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/hyle4/eyecursor/actions/workflows/codeql.yml/badge.svg)](https://github.com/hyle4/eyecursor/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hyle4/eyecursor/badge)](https://scorecard.dev/viewer/?uri=github.com/hyle4/eyecursor)
+<!-- OpenSSF Best Practices badge: add it here once the project has a bestpractices.dev entry. -->
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
+[![REUSE compliant](https://img.shields.io/badge/REUSE-compliant-green.svg)](https://reuse.software/)
+[![Docs](https://img.shields.io/badge/docs-hyle4.github.io%2Feyecursor-informational.svg)](https://hyle4.github.io/eyecursor/)
+
+Reading produces no pointer movement, no clicks, no gaze marker and no automatic scrolling.
+A webcam estimates *approximate* gaze, which is enough to suggest a nearby control. Your
+deliberate key or switch release supplies the precision.
+
+## What it is, and what it is not
+
+**It is** a selection layer for reading and browsing: hold a trigger (F8 by default, or a
+switch), look near a control, see an outline preview, optionally pick a neighbour with
+Tab, and release to activate exactly one control. Everything runs locally; camera frames
+stay in memory.
+
+**It is not** a gaze-steered pointer, a dwell or blink clicker, a medical or certified
+assistive device, or a replacement for a dedicated eye tracker. Staring, blinking and
+stress estimates never trigger an action, and your physical mouse always keeps working.
+
+## Status
+
+**Beta (v0.3.0).** The behaviour is covered by automated tests, but **comfort and accuracy still
+need human evaluation.** The release gates for any comfort claim are:
+
+- zero unrequested or duplicate actions;
+- no increase in mistakes, fewer corrective attempts and lower reported discomfort;
+- live release-to-dispatch p95 below 100 ms and acquisition below 300 ms after gaze settles.
+
+Live browser geometry, fractional scaling, screen readers and long-session comfort remain to be
+evaluated on a real desktop. Synthetic checks are not evidence of reduced eye strain. See the
+[evaluation protocol](https://hyle4.github.io/eyecursor/evaluation/).
+
+## Requirements
+
+- Linux with **Wayland** and **Hyprland**, using **Omarchy's Lua configuration**. The installer
+  refuses other layouts and prints manual binding instructions instead of editing anything.
+- **Python 3.12** (managed by uv). MediaPipe 0.10.21 and EyeGestures 3.2.4 are pinned; Python 3.13
+  and later are blocked upstream.
+- [uv](https://docs.astral.sh/uv/) for the locked environment.
+- System GTK 4, GTK4 Layer Shell, PyGObject, Cairo and AT-SPI for the desktop helper.
+- A webcam (not needed for the playground) and **Chromium** as the target for live actions.
+
+## Quick start
+
+### Try the playground (no camera, no desktop changes)
 
 ```sh
+git clone https://github.com/hyle4/eyecursor.git
+cd eyecursor
+uv sync
 ./scripts/run.sh --demo
 ```
 
-Move the mouse near a control to simulate approximate gaze. Hold **Space**, choose neighbors with **Tab / Shift+Tab**, and release. **Escape** cancels. The playground acts only on its own buttons and needs no camera or desktop socket. Space works even when the desktop's F8 binding is installed.
+Move the mouse near a button to simulate approximate gaze. Hold **Space**, optionally choose a
+neighbour with **Tab / Shift+Tab**, and release to activate. **Escape** cancels. The playground
+acts only on its own buttons.
 
-A restored Python 3.12 environment is available in `.venv`. Its offline package set uses the retained `venv` directory; preserve that directory when using the offline installation.
-
-## Camera and desktop setup
-
-From a normal terminal in this directory:
+### Install on your desktop
 
 ```sh
-./scripts/install.sh --offline --start
+./scripts/install.sh --start        # add --offline to use only uv's local cache
 ```
 
-The installer backs up and validates the Hyprland bindings, refuses shortcut collisions, and installs an optional user service. It does not enable autostart. For a clean network installation, omit `--offline`; this uses the exact tested direct dependencies in `pyproject.toml` and generates `uv.lock` through `uv sync`.
+The installer creates the locked environment, installs the Hyprland bindings (with a backup,
+conflict check and rollback), writes an optional systemd user unit (not enabled), and adds the
+launcher entry. Remove everything with `./scripts/install.sh --uninstall`.
 
-Open **Super+Space** and search for **Eyecursor Sonar**. The launcher runs this checkout directly, including the icon and Python source, and restarts an instance previously opened through the launcher so saved changes load on the next launch. It does not copy a frozen build or download unreviewed updates. Its context menu also offers the local reading playground. Launch errors are recorded in `.cache/launcher/launch.log`.
+### Launch and calibrate
 
-To install just the menu entry and start the app (without changing keybindings), run `python3 scripts/install_launcher.py --install --start`. Running that script without options stages the menu entry in `reports/desktop-integration`.
+Open **Super+Space** and search for **Eyecursor Sonar**. Press **Start Sonar** to check the camera,
+calibrate (five training markers, four independent validation markers) and then enable
+confirmed actions. For a preview-only trial, leave **Enable confirmed actions** off.
 
-Desktop setup requires access to your graphical session and user configuration directories. Restricted sessions can stage the integration files in `reports/desktop-integration` with `--workspace-only`. `requirements.offline.lock` and `reports/offline-runtime.json` record the retained package set; they do not claim clean transitive dependency resolution.
+## Controls
 
-Press **Start Sonar** to check the camera, calibrate, and enable deliberate held selections after validation. **Check camera** reopens the selected camera and provides text-only health information without enabling actions. Your face is never displayed; camera images remain in the tracking process and are not recorded or uploaded. A sustained dark image with almost no detail is reported as a blank feed, separately from a missing face or low light. This observation does not identify the physical cause. **Retry camera check** reopens capture before another calibration attempt. Calibration starts only after the tracker sees usable open-eye data, so a missing face does not consume the marker timeout.
-
-The integrated camera on this machine is enabled and accessible, but currently returns blank images even to independent capture software. Software resets did not restore its image. See [the camera audit](reports/camera-audit.md) for measured results, completed repairs, and the remaining diagnostic step.
-
-Calibration collects five comfortable locations and validates four independent locations. Blink normally; **Space** pauses calibration. Each location collects fresh valid frames; a timeout never declares success. Calibration rejects a 95th-percentile error above 160 logical pixels. Numeric profiles are tied to camera resolution and display configuration, expire after seven days, and are revalidated before reuse.
-
-After calibration, return to Chromium. Start Sonar enables confirmed actions only when calibration and actionable browser targets are available. For a preview-only trial, uncheck **Enable confirmed actions** in settings. Unsupported or ambiguous controls remain available to the physical mouse.
-
-| Input | Behavior |
+| Input | Behaviour |
 | --- | --- |
 | Hold F8 | Preview a nearby actionable control |
 | Release F8 | Activate the ready control once, when actions are enabled |
-| Tab / Shift+Tab while held | Choose a neighbor without precise gaze |
+| Tab / Shift+Tab while held | Choose a neighbour without precise gaze |
 | Up / Down while held | Page-scroll the focused browser, capped at one page per 350 ms |
-| Escape | Cancel and exit the input scope |
+| Escape | Cancel and leave the input scope |
 | Super+Shift+F8 | Open comfort settings |
-| Super+Ctrl+F8 | Pause/resume assistance |
+| Super+Ctrl+F8 | Pause or resume assistance |
 
-Natural blinks suspend confirmation. Stale tracking, physical pointer movement, window changes, target changes, covered controls, and lost connections cancel pending actions. Page scrolling is suspended when an editable field has focus or focus cannot be determined. F8 release and Escape always exit the compositor's input scope, even if the application is unavailable.
+The trigger is configurable (`python scripts/integrate_desktop.py --install --key F7`). A switch can
+run `eyecursor-ctl begin` on press and `eyecursor-ctl end` on release; see `eyecursor-ctl --help`
+for the other commands. Stale tracking, physical pointer movement, window or target changes,
+covered controls, lost connections and natural blinks cancel or suspend a pending action.
 
-A switch can send `python3 src/ctl.py begin` on press and `python3 src/ctl.py end` on release. Other commands are listed by `python3 src/ctl.py --help`. To choose another key, run `python3 scripts/integrate_desktop.py --install --key F7` and restart the app. To remove desktop integration, run that script with `--uninstall`.
+## Privacy in short
 
-The service can be started with `systemctl --user start eyecursor.service`. Enable it after desktop evaluation with `systemctl --user enable eyecursor.service`.
+- Camera frames stay **in memory** in the tracking process. They are never displayed, saved, logged
+  or uploaded, and Sonar makes no network connections.
+- Gaze coordinates and target names are never written to disk, logs or session reports.
+- The only stored biometric-adjacent data is a **numbers-only calibration profile**, in a private
+  directory (mode 0700, files 0600), valid for 7 days and tied to your camera device and display.
+  Treat it as personal data.
 
-## Validation and evaluation
+Details: [privacy](https://hyle4.github.io/eyecursor/privacy/),
+[accessibility](https://hyle4.github.io/eyecursor/accessibility/) and the
+[security model](https://hyle4.github.io/eyecursor/security/).
+
+## Documentation
+
+Full documentation lives at **<https://hyle4.github.io/eyecursor/>**: installation, the playground,
+using Sonar, calibration, desktop integration, troubleshooting, evaluation, architecture,
+privacy, accessibility and security. Build it locally with
+`uv run --no-sync --group docs mkdocs build --strict` (after `uv sync --group docs`).
+
+## Validation
 
 ```sh
-./scripts/validate.sh
-python3 src/desktop_helper.py --doctor
+bash scripts/validate.sh
+PYTHONPATH=src /usr/bin/python3 -m eyecursor.desktop_helper --doctor
 ```
 
-The validation script runs behavioral and Qt integration tests, the real vision adapter on a blank frame, numeric calibration/profile tests, and a one-action playground check. The doctor checks system GTK4, Layer Shell, AT-SPI, Cairo, and compositor access.
+The first command runs the tests, lint, formatting, strict type check, a headless smoke run and
+shellcheck. The second checks the system GTK4, Layer Shell, AT-SPI and Cairo libraries and
+compositor access. For session reports see the evaluation page.
 
-For a session report:
+## Contributing, security and license
 
-```sh
-./scripts/run.sh --benchmark-output reports/session-sonar.json
-./scripts/run.sh --baseline --benchmark-output reports/session-baseline.json
-```
+- Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) (DCO sign-off, quality gates),
+  [Code of Conduct](CODE_OF_CONDUCT.md), [Support](SUPPORT.md) and [Governance](GOVERNANCE.md).
+- Report vulnerabilities **privately** as described in [SECURITY.md](SECURITY.md).
+- See the [changelog](CHANGELOG.md) for release notes, and [CITATION.cff](CITATION.cff) to cite the software.
+- Licensed under **GPL-3.0-or-later**; see [LICENSE](LICENSE) and
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-The experimental baseline moves the pointer toward gaze while the selection key is held; it requires enabled actions and a working desktop connection. It is a comparison mode using the repaired tracker, rather than the former collection of movement heuristics.
+## Acknowledgements
 
-Use matched reading tasks: open five links, change five tabs, use a form, navigate dense controls, scroll, and resume reading. Record corrective attempts, wrong selections, completion time, and discomfort before/after on a 0–10 scale. Compare task order in both directions and take breaks between sessions. Aggregated reports omit gaze coordinates and target names. Synthetic checks are not evidence of reduced eye strain.
+Eyecursor Sonar builds on the work of others:
 
-Release gates: zero unrequested/duplicate actions; no increase in mistakes; fewer corrective attempts; lower reported discomfort; live release-to-dispatch p95 below 100 ms and acquisition below 300 ms after gaze settles. Live browser geometry, fractional scaling, screen readers, and long-session comfort still need desktop evaluation.
-
-## Implementation
-
-Qt owns settings and calibration. A separate managed-Python worker owns capture and estimation, retaining one fresh frame. A system-Python helper owns the Wayland overlay, AT-SPI discovery and activation. Private, bounded, versioned local IPC joins the processes. The overlay accepts neither keyboard focus nor pointer input.
-
-The pinned EyeGestures v3 adapter extracts normalized iris movement and compact pose/scale/lid data from fresh mesh landmarks, fits once, and avoids the SDK's 20-frame cursor average. It preserves iris height, applies the color conversion once, and avoids unused audio-device initialization during vision import. One short filter and target hysteresis handle noise. Model validation determines the acquisition reach. Heart-rate modifiers, automatic blink/dwell activation, continuous pointer steering, and synthetic-click learning are absent from the sonar path.
-
-Legacy CV modules remain for reference and are not started by the new entry point. EyeGestures' SDK layouts differ between v2 and v3; the current adapter validates the pinned version and its feature shape explicitly.
-
-See `reports/design-pass.md` for the twelve-route audit, implementation decisions, evidence, and remaining verification gates.
+- [EyeGestures](https://github.com/NativeSensors/EyeGestures) for gaze feature extraction.
+- [MediaPipe](https://github.com/google-ai-edge/mediapipe) Face Mesh for facial landmarks.
+- [GTK4 Layer Shell](https://github.com/wmww/gtk4-layer-shell) for the Wayland overlay.
+- [AT-SPI](https://gitlab.gnome.org/GNOME/at-spi2-core) for discovering and activating controls.
+- Research on [MAGIC pointing](https://latin.ime.usp.br/publications/manual-and-gaze-input-cascaded-magic-pointing/),
+  which motivates combining approximate gaze with deliberate manual confirmation.
+- [Omarchy](https://omarchy.org/), [Hyprland](https://hyprland.org/), [Qt for Python](https://doc.qt.io/qtforpython-6/)
+  and [scikit-learn](https://scikit-learn.org/).

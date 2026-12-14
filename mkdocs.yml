@@ -1,0 +1,89 @@
+site_name: Eyecursor Sonar
+site_description: Quiet gaze targeting with deliberate key or switch confirmation for Linux Wayland desktops.
+site_url: https://hyle4.github.io/eyecursor/
+repo_url: https://github.com/hyle4/eyecursor
+repo_name: hyle4/eyecursor
+edit_uri: edit/main/docs/
+copyright: Copyright &copy; the Eyecursor Sonar authors. Documentation licensed GPL-3.0-or-later.
+
+strict: true
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+theme:
+  name: material
+  language: en
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue grey
+      accent: blue
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: blue grey
+      accent: light blue
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.action.edit
+    - content.code.copy
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.keys
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Installation: getting-started/installation.md
+      - Playground: getting-started/playground.md
+  - User guide:
+      - Using Sonar: guide/using-sonar.md
+      - Calibration: guide/calibration.md
+      - Desktop integration: guide/desktop-integration.md
+      - Troubleshooting: guide/troubleshooting.md
+  - Evaluation: evaluation.md
+  - Architecture: architecture.md
+  - Trust:
+      - Privacy: privacy.md
+      - Accessibility: accessibility.md
+      - Security model: security.md
+  - Project:
+      - Development: development.md
+      - Changelog: changelog.md

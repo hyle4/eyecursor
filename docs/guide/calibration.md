@@ -1,0 +1,68 @@
+# Calibration
+
+Calibration teaches Sonar how your eyes map to your screen. It is brief, uses
+only comfortable locations, and is validated against independent points before it
+is trusted.
+
+## Run it
+
+Press **Start Sonar** in the settings window (or `eyecursor-ctl start`). Sonar
+first checks the camera, then starts calibration. To redo it later, press
+**Calibrate** or run `eyecursor-ctl calibrate`.
+
+!!! tip "Setting up"
+    Sit at your normal working distance with your face evenly lit and the camera
+    unobstructed. Avoid a bright window behind you. Calibrate in the posture you
+    will actually use.
+
+## What happens
+
+1. **Camera check.** Sonar reads text-only camera health: whether an image
+   arrives, how dark it is, and whether a face is visible. **Your face is never
+   displayed.** Calibration starts only after the tracker sees usable open-eye
+   data, so a missing face never consumes a marker's time.
+2. **Five training markers.** Look comfortably at each marker (centre and four
+   inset corners). Sonar collects fresh valid frames at each one.
+3. **Four validation markers.** Four *independent* locations (edge midpoints)
+   measure how well the fitted model predicts where you look.
+4. **Verdict.** If the 95th-percentile error is above **160 logical pixels**, or
+   too few valid samples were collected, calibration is rejected and the model is
+   discarded. Otherwise the measured error is kept as the tracking *uncertainty*,
+   which widens the minimum target reach (never below 48 px).
+
+Blink normally. Press **Space** to pause calibration and Space again to resume;
+**Escape** exits. A marker that collects nothing for 15 seconds times out and
+reports an error; a timeout never declares success. **Retry camera check** (the Start Sonar button label after a camera problem)
+reopens capture before another attempt.
+
+## Saved profiles
+
+A successful calibration is saved so you do not repeat it every launch:
+
+| Property | Value |
+| --- | --- |
+| Location | `$XDG_STATE_HOME/eyecursor/profiles` (default `~/.local/state/eyecursor/profiles`) |
+| Permissions | Directory mode 0700, files mode 0600; an older, more open directory is tightened |
+| Contents | Numbers only: model coefficients, normalisation values, head reference values, quality figures and the identity below. No images. |
+| Identity | Stable `/dev/v4l` camera device, camera index, capture resolution, display geometry and scale, and the tracker and MediaPipe version |
+| Lifetime | 7 days; expired profiles are deleted |
+| Invalid profiles | Corrupt, future-dated, mismatched or wrongly-versioned profiles are set aside as `.invalid` files instead of being retried on every start |
+
+A reused profile is revalidated: the sequence resumes at the four validation
+markers, and a profile that no longer fits you or your setup is quarantined and
+you are asked to calibrate again. If a profile cannot be saved, calibration still
+works for the session and the app tells you to expect to calibrate again next time.
+
+Profiles are [semi-biometric data](../privacy.md#calibration-profiles-are-semi-biometric).
+Delete them when you stop using Sonar or move to another person's account.
+
+## Tips for better accuracy
+
+- Raise the monitor or camera so the camera sees both eyes without glasses glare.
+- Add front light on your face rather than behind you.
+- Recalibrate after moving the monitor, changing resolution or scale, or
+  switching cameras. A changed display or camera produces a new identity, so
+  the old profile is simply not used.
+- If accuracy is marginal, widen **Minimum target reach** in the settings and
+  rely on ++tab++ to choose neighbours; Sonar is designed to work with
+  approximate gaze.
