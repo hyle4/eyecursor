@@ -1,0 +1,31 @@
+# Environments (never commit; recreate with `uv sync`)
+.venv/
+venv/
+.python-version.local
+
+# Python build and tool output
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+site/
+
+# Local runtime state (settings, calibration profiles, sockets, logs)
+.cache/
+config/
+reports/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
