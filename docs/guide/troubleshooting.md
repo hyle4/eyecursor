@@ -76,9 +76,13 @@ Sonar shows text-only health information and never displays or stores the image.
 
 ## Calibration problems
 
-- **"Tracking error is N px; adjust camera or lighting and retry"**: the
-  validation error exceeded 160 px. Improve lighting and camera position, sit at
-  a steady distance, and retry.
+- **"Calibration was not accurate enough: gaze was off by up to N px"**: the
+  validation error exceeded 160 px, the farthest Sonar searches from your gaze.
+  The message continues with advice based on what was measured during
+  calibration: head movement, how often your eyes were lost, image brightness and
+  the camera's frame rate. Follow it and calibrate again. Sitting 50 to 70 cm from
+  the screen with even light on your face helps most webcams; a camera running at
+  15 fps or less usually needs more light to speed up.
 - **"Not enough valid validation samples"**: too many frames were rejected
   (blinks, face lost). Retry and keep your face in view.
 - **"Calibration paused: marker timed out"**: a marker received no usable

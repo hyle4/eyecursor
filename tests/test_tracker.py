@@ -78,6 +78,45 @@ class NumericTrackerTests(unittest.TestCase):
         self.features = rng.uniform(0, 1, (150, 10))
         self.labels = self.features[:, :2] * [1000, 800]
 
+    def test_calibration_recovers_gaze_without_centre_bias(self):
+        """Five-point calibration with real eye geometry: per-eye iris axes point to the nose."""
+        from eyecursor.calibration import CHECK_POINTS, CalibrationSession
+        from eyecursor.filters import PointSmoother
+
+        width, height = 1536, 960
+        rng = np.random.default_rng(7)
+
+        def features(x, y, noise):
+            u, v = x / width - 0.5, y / height - 0.5
+            openness = 0.19 + 0.04 * v
+            clean = [0.2 * u, 0.1 * v, -0.2 * u, -0.1 * v, 0, 0, 1, 1, openness, openness]
+            spread = [noise] * 4 + [0.004] * 4 + [0.01] * 2
+            return np.asarray(clean, dtype=float) + rng.normal(0, spread)
+
+        session = CalibrationSession(
+            width, height, smoother=PointSmoother(4.0, 0.5, width, height, asymmetric=False)
+        )
+        now, previous, index, started = 0.0, session.point, 0, 0.0
+        target = session.point
+        while not session.complete:
+            now += 1 / 15
+            if session.index != index:
+                previous, index, started = target, session.index, now
+            target = session.point
+            gaze = previous if now - started < 0.25 else target
+            sample = features(*gaze, noise=0.005)
+            prediction = self.tracker.predict(sample)
+            if session.collect(sample, prediction, now) == 'fit':
+                self.tracker.fit(session.features, session.labels)
+        quality = self.tracker.validate(session.errors)
+        self.assertLess(quality['p95_error_px'], 100)
+        ridge = self.tracker.model.steps[1][1]
+        self.assertTrue(np.all(ridge.coef_[:, 4:8] == 0))
+        for x, y in CHECK_POINTS:
+            point = (x * width, y * height)
+            bias = np.linalg.norm(self.tracker.predict(features(*point, noise=0)) - point)
+            self.assertLess(bias, 60)
+
     def test_fit_and_numeric_profile_roundtrip(self):
         self.tracker.fit(self.features, self.labels)
         sample = np.array([0.2, 0.4] + [0.5] * 8)

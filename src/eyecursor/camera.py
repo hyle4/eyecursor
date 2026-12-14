@@ -4,12 +4,41 @@
 
 """Capture continuously, retain one fresh frame, and release in the capture owner."""
 
+import os
+import struct
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
 Snapshot = tuple[Any, float, int]
+
+# V4L2 "exposure, dynamic framerate" (V4L2_CID_EXPOSURE_AUTO_PRIORITY). When it is on, UVC
+# cameras lengthen exposure indoors by dropping to 15 or 10 fps, which starves gaze tracking.
+EXPOSURE_AUTO_PRIORITY = 0x009A0903
+VIDIOC_G_CTRL = 0xC008561B
+VIDIOC_S_CTRL = 0xC008561C
+
+
+def set_control(device: str, control: int, value: int) -> int | None:
+    """Set a V4L2 control on ``device``; return its previous value, or None if unsupported."""
+    try:
+        import fcntl
+
+        descriptor = os.open(device, os.O_RDWR | os.O_NONBLOCK)
+    except (ImportError, OSError):
+        return None
+    try:
+        buffer = bytearray(struct.pack('Ii', control, 0))
+        fcntl.ioctl(descriptor, VIDIOC_G_CTRL, buffer)
+        previous = int(struct.unpack('Ii', buffer)[1])
+        if previous != value:
+            fcntl.ioctl(descriptor, VIDIOC_S_CTRL, bytearray(struct.pack('Ii', control, value)))
+        return previous
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
 
 
 def stable_device_id(
@@ -57,6 +86,11 @@ class Camera:
         self.thread: threading.Thread | None = None
         self._release_lock = threading.Lock()
         self._released = False
+        self._exposure_priority: int | None = None
+
+    @property
+    def device(self) -> str:
+        return f'/dev/video{self.camera_index}'
 
     def start(self) -> None:
         """Open the device and wait for the first frame; raises RuntimeError on failure."""
@@ -72,6 +106,8 @@ class Camera:
                 return
             self._released = True
         capture.release()
+        if self._exposure_priority:
+            set_control(self.device, EXPOSURE_AUTO_PRIORITY, self._exposure_priority)
 
     def _capture(self) -> None:
         capture: Any = None
@@ -98,6 +134,8 @@ class Camera:
                 ):
                     capture.set(prop, value)
             capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            # Keep the requested frame rate; the previous setting is restored on release.
+            self._exposure_priority = set_control(self.device, EXPOSURE_AUTO_PRIORITY, 0)
             last = time.monotonic()
             failures = 0
             while not self.stop_event.is_set():

@@ -6,6 +6,7 @@ import json
 import math
 import os
 import stat
+import struct
 import sys
 import tempfile
 import threading
@@ -15,11 +16,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from eyecursor import camera as camera_module
 from eyecursor.calibration import (
+    HEAD_MOTION_LIMIT,
     CalibrationSession,
+    calibration_advice,
     profile_path,
     prune_profiles,
     quarantine_profile,
+    robust_blocks,
     write_profile,
 )
 from eyecursor.camera import Camera, stable_device_id
@@ -90,7 +95,7 @@ class CalibrationTests(unittest.TestCase):
             if event:
                 events.append(event)
         self.assertEqual(session.index, 9)
-        self.assertEqual(len(session.features), 150)
+        self.assertEqual(len(session.features), 30)  # 6 block means per training point
         self.assertEqual(len(session.errors), 80)
         self.assertEqual(events.count('fit'), 1)
         self.assertEqual(events.count('validate'), 1)
@@ -329,6 +334,102 @@ class CameraFreshnessTests(unittest.TestCase):
         self.assertIsNone(camera.snapshot())
         self.assertEqual(camera.sequence, 1)
         self.assertTrue(device.released)
+
+
+class CalibrationStatisticsTests(unittest.TestCase):
+    def test_outliers_are_dropped_before_block_averaging(self):
+        samples = [[0.1, 0.0, -0.1, 0.0]] * 24 + [[0.9, 0.9, 0.9, 0.9]] * 3
+        blocks = robust_blocks(samples)
+        self.assertEqual(len(blocks), 4)
+        for block in blocks:
+            self.assertEqual([round(float(v), 6) for v in block], [0.1, 0.0, -0.1, 0.0])
+
+    def test_saccade_frames_after_a_marker_moves_are_not_training_samples(self):
+        session = CalibrationSession(1000, 800)
+        now = 10.0
+        while session.index == 0:
+            now += 0.1
+            session.collect([0.0, 0.0], None, now)
+        first = session.point
+        session.collect([9.0, 9.0], None, now + 0.1)  # eyes still on the previous marker
+        session.collect([9.0, 9.0], None, now + 0.5)
+        self.assertEqual(session.count, 0)
+        self.assertEqual(session.labels[-1], (500.0, 400.0))
+        self.assertNotEqual(first, (500.0, 400.0))
+
+    def test_validation_scores_gaze_through_the_live_smoother(self):
+        session = CalibrationSession(1000, 800, smoother=PointSmoother(4.0, 0.5, 1000, 800))
+        session.index, now = 5, 10.0
+        target = session.point
+        jitter = [(40.0, -40.0), (-40.0, 40.0)]
+        while session.index == 5:
+            now += 0.1
+            dx, dy = jitter[int(now * 10) % 2]
+            session.collect([0.0] * 10, (target[0] + dx, target[1] + dy), now)
+        worst = max(math.hypot(x, y) for x, y in session.errors)
+        self.assertLess(worst, math.hypot(40, 40))  # smoothed, unlike the raw samples
+
+    def test_advice_names_the_measured_problem(self):
+        ok = calibration_advice(fps=30, brightness=120, lost_fraction=0.0, head_motion=0.0)
+        self.assertIn('keep your head still', ok)
+        moving = calibration_advice(
+            fps=30, brightness=120, lost_fraction=0.0, head_motion=HEAD_MOTION_LIMIT * 2
+        )
+        self.assertTrue(moving.startswith('Keep your head still and move only your eyes'))
+        slow = calibration_advice(fps=10, brightness=120, lost_fraction=0.5, head_motion=0.0)
+        self.assertIn('camera ran at 10 fps', slow)
+        self.assertIn('eyes were often not found', slow)
+        self.assertIn(
+            'image is dark',
+            calibration_advice(fps=30, brightness=30, lost_fraction=0.0, head_motion=0.0),
+        )
+        self.assertNotIn('lighting', ok)
+
+    def test_session_advice_measures_frame_rate_and_losses(self):
+        session = CalibrationSession(1000, 800)
+        for i in range(40):
+            session.collect(None if i % 2 else [0.0] * 10, None, 10 + i / 10)
+        advice = session.advice(brightness=120)
+        self.assertIn('10 fps', advice)
+        self.assertIn('eyes were often not found', advice)
+
+
+class FrameRateControlTests(unittest.TestCase):
+    def test_previous_value_is_returned_and_the_new_value_written(self):
+        writes = []
+
+        def ioctl(descriptor, request, buffer):
+            control, value = struct.unpack('Ii', buffer)
+            if request == camera_module.VIDIOC_G_CTRL:
+                buffer[:] = struct.pack('Ii', control, 1)
+            else:
+                writes.append((control, value))
+
+        with (
+            patch.object(camera_module.os, 'open', return_value=99),
+            patch.object(camera_module.os, 'close') as close,
+            patch('fcntl.ioctl', ioctl),
+        ):
+            previous = camera_module.set_control(
+                '/dev/video0', camera_module.EXPOSURE_AUTO_PRIORITY, 0
+            )
+        self.assertEqual(previous, 1)
+        self.assertEqual(writes, [(camera_module.EXPOSURE_AUTO_PRIORITY, 0)])
+        close.assert_called_once_with(99)
+
+    def test_unsupported_devices_are_left_alone(self):
+        with patch.object(camera_module.os, 'open', side_effect=OSError):
+            self.assertIsNone(camera_module.set_control('/dev/video9', 1, 0))
+
+        def unsupported(*_args):
+            raise OSError(25, 'Inappropriate ioctl for device')
+
+        with (
+            patch.object(camera_module.os, 'open', return_value=7),
+            patch.object(camera_module.os, 'close'),
+            patch('fcntl.ioctl', unsupported),
+        ):
+            self.assertIsNone(camera_module.set_control('/dev/video0', 1, 0))
 
 
 if __name__ == '__main__':

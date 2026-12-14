@@ -281,7 +281,7 @@ class FakeTracker:
 
 
 class FakeSession:
-    def __init__(self, width, height):
+    def __init__(self, width, height, smoother=None):
         self.index = 0
         self.features, self.labels, self.errors = [], [], []
         self.failed = False
@@ -298,6 +298,9 @@ class FakeSession:
 
     def set_paused(self, value, now):
         pass
+
+    def advice(self, brightness=None):
+        return 'Keep your head still.'
 
 
 class WorkerLoopTests(unittest.TestCase):
@@ -481,15 +484,19 @@ class WorkerLoopTests(unittest.TestCase):
         path.parent.mkdir(parents=True)
         path.write_text('{}')
         Control.load_result = True
-        Control.validate_error = 'Tracking error is 200 px; adjust camera or lighting and retry'
+        Control.validate_error = 'Calibration was not accurate enough'
         Control.hook = lambda tracker: (
-            Control.write({'name': 'stop'}) if 'Tracking error' in self.out.getvalue() else None
+            Control.write({'name': 'stop'}) if 'not accurate' in self.out.getvalue() else None
         )
         code, events = self.run_worker()
         self.assertEqual(code, 0)
         self.assertFalse(path.exists())
         self.assertTrue(path.with_suffix('.invalid').exists())
-        self.assertIn('error', [e['kind'] for e in events])
+        errors = {e['message'] for e in events if e['kind'] == 'error'}
+        expected = (
+            'Calibration was not accurate enough. Keep your head still. Then calibrate again.'
+        )
+        self.assertEqual(errors, {expected})
 
     def test_camera_that_will_not_stop_is_reported(self):
         FakeCamera.stop_result = False

@@ -337,7 +337,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 elif now - face_ready_since >= 0.4:
                     calibration_requested = False
                     camera_status_enabled = False
-                    calibration = CalibrationSession(width, height)
+                    calibration = CalibrationSession(
+                        width,
+                        height,
+                        # Validation sees gaze as Sonar does: through the configured smoothing.
+                        smoother=PointSmoother(
+                            smoother.min_cutoff, smoother.beta, width, height, asymmetric=False
+                        ),
+                    )
                     if reused:
                         calibration.index = 5
                     emit('calibration', progress=asdict(calibration.progress()))
@@ -364,7 +371,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                             # The saved model no longer fits this user or setup.
                             quarantine_profile(profile)
                             reused = False
-                        emit('error', message=str(exc))
+                        advice = session.advice(health.get('brightness'))
+                        emit('error', message=f'{exc}. {advice} Then calibrate again.')
                     else:
                         save_problem = ''
                         if not reused:

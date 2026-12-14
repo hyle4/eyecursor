@@ -23,8 +23,19 @@ from eyecursor.calibration import PROFILE_MAX_AGE, quarantine_profile, write_pro
 EYEGESTURES_VERSION = '3.2.4'
 MEDIAPIPE_VERSION = '0.10.21'
 # Profiles are bound to the exact vision stack: a MediaPipe change moves landmarks.
-ADAPTER_ID = f'eyegestures-{EYEGESTURES_VERSION}-mediapipe-{MEDIAPIPE_VERSION}-iris-v3'
+# v4: the gaze model uses only iris and lid features (earlier profiles were biased).
+ADAPTER_ID = f'eyegestures-{EYEGESTURES_VERSION}-mediapipe-{MEDIAPIPE_VERSION}-iris-v4'
+# Feature layout: iris (4), head offset (2), head scale (2), lid openness (2). A five-point
+# calibration with a still head cannot identify head-pose terms, and fitting them anyway
+# biased every prediction toward the screen centre, so only these columns are used.
+GAZE_COLUMNS = (0, 1, 2, 3, 8, 9)
+RIDGE_ALPHA = 0.1
 CLOCK_SKEW = 300  # seconds a profile's timestamp may lead this clock
+
+
+# Sonar searches at most this far from the gaze point (sonar.py), so a calibration whose
+# 95th-percentile error is larger would miss the control being looked at.
+VALIDATION_LIMIT_PX = 160.0
 
 
 def iris_features(landmarks: Any) -> list[float] | None:
@@ -205,13 +216,21 @@ class FaceTracker:
         self.gestures.finder.mp_face_mesh.close()
 
     def fit(self, features: Any, labels: Any) -> None:
-        """Fit the screen-position model on calibration samples."""
+        """Fit the screen-position model on calibration samples.
+
+        Columns outside ``GAZE_COLUMNS`` are zeroed before fitting, so their coefficients are
+        exactly zero while the model (and the saved profile) keep the full feature layout.
+        """
         from sklearn.linear_model import Ridge
         from sklearn.pipeline import make_pipeline
         from sklearn.preprocessing import StandardScaler
 
-        self.model = make_pipeline(StandardScaler(), Ridge(alpha=10.0))
-        self.model.fit(self.np.asarray(features), self.np.asarray(labels))
+        data = self.np.array(features, dtype=float)
+        if data.ndim == 2 and data.shape[1] > max(GAZE_COLUMNS):
+            nuisance = [i for i in range(data.shape[1]) if i not in GAZE_COLUMNS]
+            data[:, nuisance] = 0.0
+        self.model = make_pipeline(StandardScaler(), Ridge(alpha=RIDGE_ALPHA))
+        self.model.fit(data, self.np.asarray(labels))
 
     def predict(self, features: Any) -> Any:
         """Screen position for a feature vector, or None."""
@@ -226,10 +245,11 @@ class FaceTracker:
         if len(distances) < 80 or not self.np.isfinite(distances).all():
             raise ValueError('Not enough valid validation samples')
         error = float(self.np.percentile(distances, 95))
-        if error > 160:
+        if error > VALIDATION_LIMIT_PX:
             self.model = None
             raise ValueError(
-                f'Tracking error is {error:.0f} px; adjust camera or lighting and retry'
+                f'Calibration was not accurate enough: gaze was off by up to {error:.0f} px '
+                f'(Sonar needs {VALIDATION_LIMIT_PX:.0f} px or less)'
             )
         self.uncertainty = max(48.0, error)
         return {
