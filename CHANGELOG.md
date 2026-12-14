@@ -112,7 +112,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `eyecursor-ctl` verifies that the control socket belongs to the current user.
 - Known advisory PYSEC-2026-1805 (protobuf) cannot be fixed while MediaPipe
   0.10.21 requires protobuf below 5; Eyecursor does not use the affected API.
-  See [SECURITY.md](SECURITY.md).
+  See [SECURITY.md](https://github.com/hyle4/eyecursor/blob/main/SECURITY.md).
 
 ## [0.2.0]
 
@@ -122,5 +122,5 @@ control, release to confirm one action, with calibration, a Qt settings window,
 a Wayland overlay and a local IPC socket.
 
 [Unreleased]: https://github.com/hyle4/eyecursor/compare/v0.3.0...HEAD
-[0.3.0]: https://github.com/hyle4/eyecursor/compare/56efc77...v0.3.0
+[0.3.0]: https://github.com/hyle4/eyecursor/releases/tag/v0.3.0
 [0.2.0]: https://github.com/hyle4/eyecursor/commit/56efc77
