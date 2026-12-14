@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security or privacy vulnerability
+    url: https://github.com/hyle4/eyecursor/security/advisories/new
+    about: Report vulnerabilities privately. Never open a public issue for a vulnerability.
+  - name: Ask a question or get help
+    url: https://github.com/hyle4/eyecursor/discussions
+    about: Questions, setup help and ideas belong in Discussions.
+  - name: Support information
+    url: https://github.com/hyle4/eyecursor/blob/main/SUPPORT.md
+    about: Supported platforms and where to ask for help.

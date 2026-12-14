@@ -1,0 +1,102 @@
+name: Bug report
+description: Something does not work as documented
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please search existing issues first, and read [SUPPORT.md](https://github.com/hyle4/eyecursor/blob/main/SUPPORT.md) for supported platforms.
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy reminder.** Never attach camera images, screenshots of your face, video, or calibration profiles (files under `$XDG_STATE_HOME/eyecursor`). They are semi-biometric. Describe what you see in words instead. To report a security vulnerability, use a private advisory, not this form.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `uv run eyecursor --demo`
+        2. Hold Space ...
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Gaze estimation / tracking
+        - Calibration
+        - Overlay / preview
+        - Key or switch confirmation
+        - Settings window
+        - Installer / desktop integration
+        - IPC / eyecursor-ctl
+        - Other / not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Eyecursor Sonar version
+      description: "Run: uv run python -c \"import eyecursor; print(eyecursor.__version__)\""
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution and version
+      placeholder: "Omarchy 3.x (Arch Linux)"
+    validations:
+      required: true
+  - type: input
+    id: hyprland
+    attributes:
+      label: Hyprland version
+      description: "Run: hyprctl version"
+      placeholder: "0.5x.x"
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      description: "Run: uv run python --version"
+      placeholder: "3.12.x"
+    validations:
+      required: true
+  - type: input
+    id: camera
+    attributes:
+      label: Camera model (optional)
+      description: "Model or `v4l2-ctl --list-devices` name, if the problem may involve the camera."
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and output
+      description: "Relevant text output only, for example from `$XDG_STATE_HOME/eyecursor`. Remove anything personal. No images."
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and found no duplicate.
+          required: true
+        - label: I did not attach camera images, face screenshots or calibration profiles.
+          required: true
+        - label: I agree to follow the Code of Conduct.
+          required: true

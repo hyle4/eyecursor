@@ -1,0 +1,48 @@
+name: Feature request
+description: Suggest an improvement or new capability
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Eyecursor Sonar keeps three guarantees: reading never moves the pointer, a deliberate key or switch release confirms exactly one action, and camera frames never leave memory. Requests that weaken them are unlikely to be accepted.
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy reminder.** Never attach camera images, screenshots of your face, video, or calibration profiles (files under `$XDG_STATE_HOME/eyecursor`). They are semi-biometric. Describe what you see in words instead. To report a security vulnerability, use a private advisory, not this form.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or need
+      description: What are you trying to do that is hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: textarea
+    id: impact
+    attributes:
+      label: Accessibility and privacy impact
+      description: Could this affect keyboard or switch use, screen readers, contrast or motion, or what data is stored or shown?
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and discussions and found no duplicate.
+          required: true
+        - label: I agree to follow the Code of Conduct.
+          required: true

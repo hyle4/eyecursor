@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use Eyecursor Sonar in your work, please cite it using these metadata."
+type: software
+title: "Eyecursor Sonar"
+abstract: >-
+  Quiet gaze targeting with deliberate key or switch confirmation for Linux
+  Wayland desktops. A webcam estimates approximate gaze; holding a key previews
+  the nearest control and releasing it confirms one action. Reading never moves
+  the pointer and camera frames never leave memory.
+version: 0.3.0
+date-released: 2026-12-14
+license: GPL-3.0-or-later
+repository-code: "https://github.com/hyle4/eyecursor"
+url: "https://github.com/hyle4/eyecursor"
+authors:
+  - alias: "hyle4"
+keywords:
+  - accessibility
+  - eye-tracking
+  - gaze
+  - hyprland
+  - wayland
+  - assistive-technology

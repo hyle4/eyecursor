@@ -1,0 +1,50 @@
+version = 1
+SPDX-PackageName = "eyecursor-sonar"
+SPDX-PackageDownloadLocation = "https://github.com/hyle4/eyecursor"
+
+# Files that cannot carry an SPDX header (data, lock files, binary-ish assets)
+# or that are covered in bulk. Source, test and script files carry their own
+# SPDX headers, which take precedence over this file (precedence = "closest").
+
+[[annotations]]
+path = [
+  "uv.lock",
+  ".python-version",
+  "src/eyecursor/py.typed",
+  "src/eyecursor/assets/**",
+  "LICENSE",
+  "CITATION.cff",
+]
+SPDX-FileCopyrightText = "2026 Eyecursor Sonar contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# Project configuration, documentation and community-health files.
+[[annotations]]
+path = [
+  "pyproject.toml",
+  ".editorconfig",
+  ".gitattributes",
+  ".gitignore",
+  ".pre-commit-config.yaml",
+  "mkdocs.yml",
+  "README.md",
+  "CONTRIBUTING.md",
+  "SECURITY.md",
+  "SUPPORT.md",
+  "GOVERNANCE.md",
+  "CHANGELOG.md",
+  "THIRD_PARTY_NOTICES.md",
+  "docs/**",
+  ".github/**",
+]
+SPDX-FileCopyrightText = "2026 Eyecursor Sonar contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# Contributor Covenant 3.0 is licensed CC BY-SA 4.0 by the Organization for Ethical Source.
+[[annotations]]
+path = "CODE_OF_CONDUCT.md"
+SPDX-FileCopyrightText = [
+  "2025 Organization for Ethical Source",
+  "2026 Eyecursor Sonar contributors",
+]
+SPDX-License-Identifier = "CC-BY-SA-4.0"

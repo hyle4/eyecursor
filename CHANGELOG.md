@@ -1,0 +1,103 @@
+# Changelog
+
+All notable changes to Eyecursor Sonar are documented in this file.
+
+The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- Install as a proper Python package (`eyecursor-sonar`) with `eyecursor` and
+  `eyecursor-ctl` commands, a committed `uv.lock` for reproducible installs,
+  and a docs dependency group.
+- Settings now live in `$XDG_CONFIG_HOME/eyecursor`, calibration profiles and
+  launch logs under `$XDG_STATE_HOME/eyecursor`, and the control socket under
+  `$XDG_RUNTIME_DIR/eyecursor`. Settings are still read from a v0.2 checkout's
+  `config/settings.json` until the first save.
+- `eyecursor-ctl` exits non-zero when the app did not act on a command, because
+  the app now acknowledges every command it receives.
+- Calibration profiles are tied to the stable `/dev/v4l` camera device and the
+  MediaPipe version, and are stored in a private directory.
+- Configurable camera start and stop timeouts.
+- Open-source project files: Code of Conduct (Contributor Covenant 3.0),
+  contributing guide with DCO sign-off, security policy, support and
+  governance notes, issue and pull request templates, citation metadata, third
+  party notices and REUSE-compliant licensing.
+
+### Changed
+
+- Desktop integration refuses non-Omarchy Hyprland layouts and prints manual
+  binding instructions instead of guessing. Key bindings call the virtual
+  environment's `eyecursor-ctl`, and the helper's Python interpreter is
+  discovered rather than hard-coded.
+- The installers are complete and reversible: they escape systemd specifiers,
+  roll back if `daemon-reload` fails, and the uninstaller removes bindings, the
+  user unit, the launcher entry and old backups without needing a live
+  compositor. Setup is uv-first and launch logs rotate.
+- Pinned MediaPipe to 0.10.21 (the last release that provides the legacy Face
+  Mesh solution that EyeGestures 3.2.4 needs) together with NumPy 1.x, because
+  MediaPipe 0.10.14 is no longer available on PyPI and clean installs failed to
+  resolve.
+- The Qt controller is split into tracker process, desktop link, presenter and
+  command router components.
+- Settings warnings are shown in the app, labels and key handling follow the
+  configured trigger key, and widgets and accessible descriptions update only
+  when their content changes.
+- The test suite is organised by module, and the code base is formatted with
+  ruff, linted, and type-checked with `mypy --strict`. `scripts/validate.sh`
+  runs the full local gate.
+
+### Fixed
+
+- A same-user process could permanently disable control with deeply nested
+  JSON or by filling the queue. Each client failure now drops only that client,
+  overflow drops messages instead of stopping the server, idle and
+  partial-line connections time out, and commands are allow-listed.
+- The desktop helper validates message shapes instead of losing its reader
+  thread or GLib tick on malformed input.
+- Releasing the key during the 120 ms neighbour hysteresis could activate a
+  target the gaze had already left.
+- Tracking stays alive under bursts of configure commands (such as slider
+  drags), non-object command lines and non-positive filter cutoffs, which
+  previously crashed the filter.
+- A failed calibration save keeps the session's calibration. Invalid, corrupt,
+  future-dated or mismatched profiles are quarantined instead of being
+  reloaded for seven days.
+- Camera release happens exactly once, and resetting the tracker builds the
+  new graph before closing the old one.
+- Shutdown always completes, even when saving metrics fails, and metrics are
+  saved atomically. Percentiles use the nearest-rank method.
+- Start Sonar no longer silently persists the opt-in to confirmed actions.
+- Malformed helper or worker messages are dropped without losing the rest of
+  the queue, and worker output is split into lines before size limits apply.
+- `eyecursor-ctl` starts faster because the package version is resolved lazily.
+
+### Removed
+
+- Unused legacy computer-vision engines (including heart-rate estimation,
+  screen capture and `uinput` pointer injection), the unused dwell clicker,
+  mapper, sensor and mouse modules, the stale systemd unit, the `uinput` udev
+  rule and a machine-specific offline lock file.
+- Retired dwell settings are dropped when settings are loaded.
+- The direct `matplotlib` pin (MediaPipe still requires it indirectly).
+
+### Security
+
+- Hardened the local control socket against same-user clients that could
+  disable control (see **Fixed**).
+- Calibration profiles are written to a private directory.
+
+## [0.2.0]
+
+Baseline release imported into this repository without a published tag or
+date. It introduced the sonar interaction: hold a key to preview the nearest
+control, release to confirm one action, with calibration, a Qt settings window,
+a Wayland overlay and a local IPC socket.
+
+[Unreleased]: https://github.com/hyle4/eyecursor/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hyle4/eyecursor/compare/56efc77...v0.3.0
+[0.2.0]: https://github.com/hyle4/eyecursor/commit/56efc77

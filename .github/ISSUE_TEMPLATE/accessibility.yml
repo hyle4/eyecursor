@@ -1,0 +1,95 @@
+name: Accessibility barrier
+description: Report something that blocks or burdens use for people with disabilities
+title: "[Accessibility]: "
+labels: ["accessibility", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Accessibility problems are prioritised. Tell us what gets in your way; you do not need to know the cause or the fix.
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy reminder.** Never attach camera images, screenshots of your face, video, or calibration profiles (files under `$XDG_STATE_HOME/eyecursor`). They are semi-biometric. Describe what you see in words instead. To report a security vulnerability, use a private advisory, not this form.
+  - type: textarea
+    id: barrier
+    attributes:
+      label: What is the barrier?
+      description: What were you trying to do, and what made it hard or impossible?
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of barrier
+      multiple: true
+      options:
+        - Keyboard or switch operation
+        - Screen reader or accessible names
+        - Visual (contrast, size, colour, motion, flashing)
+        - Motor (precision, timing, fatigue)
+        - Cognitive (clarity, complexity, error recovery)
+        - Eye comfort or strain
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: tools
+    attributes:
+      label: Assistive technology and settings in use
+      description: "For example a switch, a screen reader, high contrast, reduced motion, or text scaling."
+    validations:
+      required: false
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: What would help? (optional)
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Eyecursor Sonar version
+      description: "Run: uv run python -c \"import eyecursor; print(eyecursor.__version__)\""
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution and version
+      placeholder: "Omarchy 3.x (Arch Linux)"
+    validations:
+      required: true
+  - type: input
+    id: hyprland
+    attributes:
+      label: Hyprland version
+      description: "Run: hyprctl version"
+      placeholder: "0.5x.x"
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      description: "Run: uv run python --version"
+      placeholder: "3.12.x"
+    validations:
+      required: true
+  - type: input
+    id: camera
+    attributes:
+      label: Camera model (optional)
+      description: "Model or `v4l2-ctl --list-devices` name, if the problem may involve the camera."
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Checklist
+      options:
+        - label: I did not attach camera images, face screenshots or calibration profiles.
+          required: true
+        - label: I agree to follow the Code of Conduct.
+          required: true
