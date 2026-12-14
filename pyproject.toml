@@ -52,6 +52,7 @@ eyecursor-ctl = "eyecursor.ctl:main"
 lint = ["ruff>=0.17.7"]
 type = ["mypy>=1.15"]
 test = ["pytest>=8.3", "pytest-cov>=6", "pytest-timeout>=2.3", "hypothesis>=6.120"]
+docs = ["mkdocs-material>=9.8"]
 dev = [{ include-group = "lint" }, { include-group = "type" }, { include-group = "test" }]
 
 [tool.uv]
