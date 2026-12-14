@@ -88,7 +88,7 @@ class NumericTrackerTests(unittest.TestCase):
         self.assertEqual(self.tracker.uncertainty, quality['p95_error_px'])
         self.assertFalse(self.tracker.validate([(10, 10)] * 80)['reduced_accuracy'])
 
-    def calibrate(self, head_terms=True):
+    def calibrate(self, head_terms=True, turning=1.0):
         """Simulated calibration with real eye and head geometry; returns (session, features).
 
         Gaze is the eyes within the head plus where the head points plus where it is. Per-eye
@@ -129,6 +129,7 @@ class NumericTrackerTests(unittest.TestCase):
                 head = (0.2 * angle[0], 0.2 * angle[1], 0.0, 0.0)
             elif session.index == HEAD_STEP:
                 head = (0.08 * math.sin(now * 2.5), 0.06 * math.sin(now * 1.9), 0.0, 0.0)
+                head = tuple(turning * value for value in head)
             else:
                 head = (0.0, 0.0, 0.0, 0.0)
             sample = features(*gaze, head=head)
@@ -149,14 +150,42 @@ class NumericTrackerTests(unittest.TestCase):
         self.assertLess(quality['p95_error_px'], 100)
         coef = self.tracker.model.coef
         self.assertTrue(np.all(coef[:, 4:8] == 0))
-        np.testing.assert_array_equal(coef[:, 10], coef[:, 12])  # yaw and position share one
-        np.testing.assert_array_equal(coef[:, 11], coef[:, 13])
+        self.assertEqual(coef[0, 10], coef[0, 12])  # yaw and position share one coefficient
+        self.assertEqual(coef[1, 11], coef[1, 13])
+        self.assertGreater(coef[0, 10], 0)
+        self.assertGreater(coef[1, 11], 0)
+        # Turning moves horizontal gaze only; nodding vertical gaze only.
+        self.assertTrue(np.all(coef[0, [11, 13]] == 0) and np.all(coef[1, [10, 12]] == 0))
         for x, y in CHECK_POINTS:
             point = np.array([x * 1536, y * 960])
             for head in ((0, 0, 0, 0), (0.1, 0, 0, 0), (0, -0.08, 0, 0), (0.05, 0.05, 0.02, 0)):
                 with self.subTest(point=point.tolist(), head=head):
                     predicted = self.tracker.predict(features(*point, head=head, noise=False))
                     self.assertLess(np.linalg.norm(predicted - point), 60)
+
+    def test_a_head_that_barely_turned_gives_no_head_terms(self):
+        """Pose noise alone must not become a coefficient (a real session failed that way)."""
+        self.calibrate(turning=0.05)
+        coef = self.tracker.model.coef
+        self.assertTrue(np.all(coef[:, 10:] == 0))
+        self.assertTrue(np.any(coef[:, :4] != 0))
+
+    def test_implausible_head_gain_is_dropped(self):
+        rng = np.random.default_rng(2)
+        data = rng.normal(0, 0.01, (60, FEATURE_COUNT))
+        data[:, 10] = rng.normal(0, 0.05, 60)  # head turns a lot
+        labels = np.column_stack([data[:, 0] * 1e4 - data[:, 10] * 3000, data[:, 1] * 1e4])
+        self.tracker.fit(data, labels)  # gain of the wrong sign: not physical
+        self.assertTrue(np.all(self.tracker.model.coef[:, 10:] == 0))
+        labels[:, 0] = data[:, 0] * 1e4 + data[:, 10] * 3000
+        self.tracker.fit(data, labels)
+        self.assertAlmostEqual(self.tracker.model.coef[0, 10] / 0.05, 3000, delta=300)
+
+    def test_fit_refuses_malformed_rows(self):
+        with self.assertRaises(ValueError):
+            self.tracker.fit(np.zeros((5, 3)), np.zeros((5, 2)))
+        with self.assertRaises(ValueError):
+            self.tracker.fit(np.zeros((5, FEATURE_COUNT)), np.zeros((4, 2)))
 
     def test_without_head_terms_the_same_calibration_fails(self):
         """Guards the test above: eyes alone overshoot when the head stops helping."""

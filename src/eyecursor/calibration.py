@@ -40,7 +40,12 @@ TRAIN_POINTS = (
 HEAD_POINT = (0.5, 0.5)
 HEAD_STEP = len(TRAIN_POINTS)
 LOOK_MESSAGE = 'Look comfortably toward the marker'
-HEAD_MESSAGE = 'Keep looking at the dot and slowly turn your head a little: left, right, up, down'
+HEAD_MESSAGE = 'Keep your eyes on the dot and slowly turn your head to the {}'
+# The head step asks for each direction in turn and moves on once the head has turned this far
+# from where the step began (about 4 degrees) or after HEAD_DIRECTION_SECONDS.
+HEAD_DIRECTIONS = (('left', 10, -1.0), ('right', 10, 1.0), ('up', 11, -1.0), ('down', 11, 1.0))
+HEAD_TURN = 0.07
+HEAD_DIRECTION_SECONDS = 3.0
 # Held out, between grid markers and near each edge, so validation covers the edges too.
 CHECK_POINTS = ((0.33, 0.15), (0.85, 0.33), (0.67, 0.85), (0.15, 0.67))
 TRAINING = HEAD_STEP + 1
@@ -70,10 +75,9 @@ CHECK_SAMPLES = 20
 # Training samples are averaged in blocks so per-frame landmark noise does not shrink the fitted
 # mapping toward the screen centre (regression dilution).
 BLOCK = 5
-# The head step lasts at least this long and this many frames; its samples are averaged in
-# shorter blocks because the head keeps moving.
-HEAD_SECONDS = 5.0
-HEAD_SAMPLES = 40
+# The head step needs at least this many frames; its samples are averaged in shorter blocks
+# because the head keeps moving.
+HEAD_SAMPLES = 30
 HEAD_BLOCK = 3
 # Head offset (as a fraction of the frame) that counts as moving the head during calibration:
 # frame-to-frame spread, or drift between the first and last markers.
@@ -160,7 +164,9 @@ class CalibrationSession:
         self.hint: str | None = None
         self.out_of_box = 0
         self.head_rows: list[Any] = []
-        self._head_started: float | None = None
+        self._head_start: Any = None
+        self._direction = 0
+        self._direction_started: float | None = None
 
     @property
     def point(self) -> tuple[float, float]:
@@ -177,13 +183,18 @@ class CalibrationSession:
             self.point,
             self.index,
             samples=self.count,
-            message=message
-            or (
-                'Paused · Space to resume'
-                if self.paused
-                else self.hint or (HEAD_MESSAGE if self.index == HEAD_STEP else LOOK_MESSAGE)
-            ),
+            message=message or self._message(),
         )
+
+    def _message(self) -> str:
+        if self.paused:
+            return 'Paused · Space to resume'
+        if self.hint:
+            return self.hint
+        if self.index != HEAD_STEP:
+            return LOOK_MESSAGE
+        direction = HEAD_DIRECTIONS[min(self._direction, len(HEAD_DIRECTIONS) - 1)][0]
+        return HEAD_MESSAGE.format(direction)
 
     def advice(self, brightness: float | None = None) -> str:
         """What most likely limited accuracy in this session, as plain advice."""
@@ -372,15 +383,25 @@ class CalibrationSession:
         return self._advance(now)
 
     def _collect_head_step(self, features: Any, now: float) -> str | None:
-        """Samples while the head turns; the head box does not apply here."""
+        """Samples while the head turns, one direction at a time; no head box here."""
         self.hint = None
         if self.settle_until is not None and now < self.settle_until:
             return None
-        if self._head_started is None:
-            self._head_started = now
+        if self._direction_started is None:
+            self._direction_started = now
+        if self._head_start is None and len(features) >= 12:
+            self._head_start = (float(features[10]), float(features[11]))
         self._point_samples.append(features.copy())
         self.count += 1
-        if self.count < HEAD_SAMPLES or now - self._head_started < HEAD_SECONDS:
+        if self._direction < len(HEAD_DIRECTIONS):
+            _, column, sign = HEAD_DIRECTIONS[self._direction]
+            turned = 0.0
+            if self._head_start is not None:
+                turned = sign * (float(features[column]) - self._head_start[column - 10])
+            if turned >= HEAD_TURN or now - self._direction_started >= HEAD_DIRECTION_SECONDS:
+                self._direction += 1
+                self._direction_started = now
+        if self._direction < len(HEAD_DIRECTIONS) or self.count < HEAD_SAMPLES:
             return None
         import numpy as np
 
@@ -410,6 +431,8 @@ class CalibrationSession:
     def set_paused(self, value: bool, now: float) -> None:
         self.paused = value
         self.point_started = now
+        # A paused direction of the head step starts its time again.
+        self._direction_started = None
         self._settle(now)
 
 

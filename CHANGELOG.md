@@ -89,8 +89,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   advice now also detects slow head drift.
 - Gaze follows head turns. Sonar measures where the head points and where it
   is from rigid face-mesh points fitted to the user's own face shape, and a
-  five-second calibration step, in which the head turns while the eyes stay on
-  the centre marker, teaches the model how much they move the gaze. Before,
+  guided calibration step, in which the head turns left, right, up and down
+  while the eyes stay on the centre marker, teaches the model how much they
+  move the gaze. Head terms are per axis and used only when the head moved
+  independently of the gaze and the fitted effect is physically plausible. Before,
   natural head turns during calibration and use were mistaken for eye
   movements, which put validation markers 130-280 px off. Earlier calibration
   profiles no longer apply.

@@ -19,11 +19,12 @@ from unittest.mock import Mock, patch
 from eyecursor import camera as camera_module
 from eyecursor.calibration import (
     HEAD_BLOCK,
-    HEAD_MESSAGE,
+    HEAD_DIRECTION_SECONDS,
+    HEAD_DIRECTIONS,
     HEAD_MOTION_LIMIT,
     HEAD_SAMPLES,
-    HEAD_SECONDS,
     HEAD_STEP,
+    HEAD_TURN,
     TOTAL,
     TRAINING,
     CalibrationSession,
@@ -421,19 +422,31 @@ class CalibrationStatisticsTests(unittest.TestCase):
         self.assertIsNone(session.hint)
         self.assertEqual(session.progress().message, 'Look comfortably toward the marker')
 
-    def test_head_step_samples_a_turning_head_at_the_centre(self):
+    def head_frame(self, yaw=0.0, pitch=0.0, offset=0.0):
+        return [0.0] * 4 + [offset, 0.0, 1.0, 1.0] + [0.3, 0.3, yaw, pitch, 0.0, 0.0]
+
+    def test_head_step_guides_each_direction_until_the_head_turns(self):
         session = CalibrationSession(1000, 800)
         session.index, now = HEAD_STEP, 10.0
         self.assertEqual(session.point, (500.0, 400.0))
-        self.assertEqual(session.progress().message, HEAD_MESSAGE)
         session.reference = [0.0, 0.0, 1.0, 1.0]  # the grid's head position
-        event = None
+        pose = {'left': (-0.1, 0.0), 'right': (0.1, 0.0), 'up': (0.0, -0.1), 'down': (0.0, 0.1)}
+        asked, event, head = [], None, [0.0, 0.0]
         while event is None:
             now += 1 / 15
-            turned = math.sin(now * 3) * 0.1  # far outside the head box
-            event = session.collect([0.0] * 4 + [turned, 0.0, 1.0, 1.0] + [0.3] * 6, None, now)
+            message = session.progress().message
+            direction = message.rsplit(' ', 1)[-1]
+            if not asked or asked[-1] != direction:
+                asked.append(direction)
+            for axis in (0, 1):  # the head turns toward the request at 0.2 rad/s
+                step = pose[direction][axis] - head[axis]
+                head[axis] += max(-0.2 / 15, min(0.2 / 15, step))
+            # A turned head moves its bounding box far outside the head box.
+            event = session.collect(self.head_frame(*head, offset=head[0]), None, now)
+        self.assertEqual(asked, [name for name, _, _ in HEAD_DIRECTIONS])
+        self.assertTrue(message.startswith('Keep your eyes on the dot'))
         self.assertEqual(event, 'fit')
-        self.assertGreaterEqual(now - 10.0, HEAD_SECONDS)
+        self.assertLess(now - 10.0, 2 * HEAD_DIRECTION_SECONDS)  # turns, not timeouts
         self.assertEqual(session.out_of_box, 0)
         self.assertEqual(session._heads, [])  # intended movement is not head motion
         self.assertTrue(session.labels and set(session.labels) == {(500.0, 400.0)})
@@ -441,7 +454,35 @@ class CalibrationStatisticsTests(unittest.TestCase):
         report = session.report()
         self.assertEqual(report['training'], [])
         self.assertEqual(report['head_step']['n'], len(session.head_rows))
-        self.assertGreater(report['head_step']['range'][4], 0.1)
+        # Both axes captured at least the requested turn, after block averaging.
+        self.assertGreater(min(report['head_step']['range'][10:12]), HEAD_TURN)
+
+    def test_head_step_finishes_when_the_head_cannot_turn(self):
+        session = CalibrationSession(1000, 800)
+        session.index, now, event = HEAD_STEP, 10.0, None
+        while event is None:
+            now += 1 / 15
+            event = session.collect(self.head_frame(), None, now)
+        self.assertEqual(event, 'fit')
+        expected = len(HEAD_DIRECTIONS) * HEAD_DIRECTION_SECONDS
+        # Settle, then each direction's time, which ends at the next frame.
+        self.assertAlmostEqual(now - 10.0, expected + 0.6, delta=0.6)
+        self.assertGreaterEqual(len(session.head_rows), HEAD_SAMPLES // HEAD_BLOCK)
+
+    def test_pausing_the_head_step_restarts_the_direction(self):
+        session = CalibrationSession(1000, 800)
+        session.index, now = HEAD_STEP, 10.0
+        for _ in range(20):
+            now += 1 / 15
+            session.collect(self.head_frame(), None, now)
+        session.set_paused(True, now)
+        session.set_paused(False, now + 60)
+        now += 60
+        for _ in range(20):  # settle, then less than one direction's time
+            now += 1 / 15
+            session.collect(self.head_frame(), None, now)
+        self.assertEqual(session._direction, 0)
+        self.assertIn('to the left', session.progress().message)
 
     def test_slow_head_drift_is_reported(self):
         session = CalibrationSession(1000, 800)

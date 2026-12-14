@@ -34,13 +34,21 @@ FEATURE_COUNT = 14
 GAZE_COLUMNS = (0, 1, 2, 3, 8, 9)
 # Where you look is where the eyes point within the head, plus where the head points, plus
 # where the head is: at a distance D a screen point moves by about D per radian of any of the
-# three. So yaw and the direction across share one coefficient, as do pitch and down, learned
-# from the calibration step in which the head turns while the eyes stay on one point.
+# three. So yaw and the direction across form one head term for the horizontal axis only, and
+# pitch and down one for the vertical axis only, learned mainly from the calibration step in
+# which the head turns while the eyes stay on one point.
 HEAD_PAIRS = ((10, 12), (11, 13))
-# Fixed scale for the head terms (about 3 degrees) rather than their spread: when the head
-# barely moved, pose noise alone must not be fitted into a large coefficient.
 HEAD_SCALE = 0.05
-RIDGE_ALPHA = 0.1
+# A head term is used only when the head moved enough to measure its effect, counting only
+# movement not explained by where the user looked (turning with the gaze on the grid cannot be
+# told apart from the eyes; pose noise is about 0.5 degrees per frame), and only with a
+# physically plausible gain: D in logical pixels
+# for a screen 40 to 90 cm away. Otherwise that axis relies on the eyes alone, as fitting pose
+# noise once moved the gaze by hundreds of pixels.
+HEAD_MIN_SPREAD = 0.02
+HEAD_GAIN = (800.0, 8000.0)
+# Real calibrations: ridge 1.0 lowered the worst held-out error in every recorded session.
+RIDGE_ALPHA = 1.0
 CLOCK_SKEW = 300  # seconds a profile's timestamp may lead this clock
 
 
@@ -240,32 +248,45 @@ class FaceTracker:
     def fit(self, features: Any, labels: Any) -> None:
         """Fit the screen-position model on calibration samples.
 
-        Only ``GAZE_COLUMNS`` and the paired head terms are used; every other coefficient is
-        exactly zero, while the model (and the saved profile) keep the full feature layout.
+        Each axis uses ``GAZE_COLUMNS`` and, when ``head_terms`` allows, its own head term;
+        every other coefficient is exactly zero, while the model (and the saved profile) keep
+        the full feature layout.
         """
         from sklearn.linear_model import Ridge
 
         np = self.np
         data = np.array(features, dtype=float)
+        targets = np.asarray(labels, dtype=float)
         if data.ndim != 2 or data.shape[1] != FEATURE_COUNT or not np.isfinite(data).all():
             raise ValueError(f'calibration needs rows of {FEATURE_COUNT} finite features')
+        if targets.shape != (len(data), 2) or not np.isfinite(targets).all():
+            raise ValueError('calibration needs one finite screen point per row')
         mean = data.mean(axis=0)
         scale = data.std(axis=0)
         scale[scale < 1e-9] = 1.0
         for pair in HEAD_PAIRS:
             scale[list(pair)] = HEAD_SCALE
         standard = (data - mean) / scale
-        design = np.column_stack(
-            [standard[:, GAZE_COLUMNS]]
-            + [standard[:, list(pair)].sum(axis=1) for pair in HEAD_PAIRS]
-        )
-        ridge = Ridge(alpha=RIDGE_ALPHA).fit(design, np.asarray(labels, dtype=float))
+        gaze = standard[:, GAZE_COLUMNS]
         coef = np.zeros((2, FEATURE_COUNT))
-        coef[:, GAZE_COLUMNS] = ridge.coef_[:, : len(GAZE_COLUMNS)]
-        for offset, pair in enumerate(HEAD_PAIRS):
-            for column in pair:
-                coef[:, column] = ridge.coef_[:, len(GAZE_COLUMNS) + offset]
-        self.model = _NumericModel(mean, scale, coef, np.asarray(ridge.intercept_, dtype=float))
+        intercept = np.zeros(2)
+        where = np.column_stack([np.ones(len(targets)), targets])
+        for axis, pair in enumerate(HEAD_PAIRS):
+            head = standard[:, list(pair)].sum(axis=1)
+            ridge = Ridge(alpha=RIDGE_ALPHA)
+            explained = where @ np.linalg.lstsq(where, head, rcond=None)[0]
+            used = ((head - explained) * HEAD_SCALE).std() >= HEAD_MIN_SPREAD
+            if used:
+                ridge.fit(np.column_stack([gaze, head]), targets[:, axis])
+                gain = float(ridge.coef_[-1]) / HEAD_SCALE
+                used = HEAD_GAIN[0] <= gain <= HEAD_GAIN[1]
+            if not used:
+                ridge.fit(gaze, targets[:, axis])
+            coef[axis, GAZE_COLUMNS] = ridge.coef_[: len(GAZE_COLUMNS)]
+            if used:
+                coef[axis, list(pair)] = ridge.coef_[-1]
+            intercept[axis] = ridge.intercept_
+        self.model = _NumericModel(mean, scale, coef, intercept)
 
     def predict(self, features: Any) -> Any:
         """Screen position for a feature vector, or None."""

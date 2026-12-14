@@ -28,6 +28,9 @@ PLANE_POINTS = (
     152, 148, 377,
 )  # fmt: skip
 REFERENCE_FRAMES = 15
+# The reference waits for frames in which the face held its direction (about 3 degrees), so a
+# head that is still moving at the start does not skew every later angle.
+REFERENCE_STEADY = 0.05
 LIMIT = math.radians(60)
 
 
@@ -56,14 +59,20 @@ def unproject(points: Any, width: int, height: int) -> Any:
     )
 
 
+def plane_normal(shape: Any) -> Any:
+    """Unit normal of the face plane, pointing into the head."""
+    import numpy as np
+
+    plane = shape[list(PLANE_POINTS)]
+    normal = np.linalg.svd(plane - plane.mean(axis=0), full_matrices=False)[2][-1]
+    return -normal if normal[2] < 0 else normal  # MediaPipe depth grows away from the camera
+
+
 def frontal_shape(mean: Any) -> Any:
     """Interior points of an unprojected face shape, centred and turned to face the camera."""
     import numpy as np
 
-    plane = mean[list(PLANE_POINTS)]
-    normal = np.linalg.svd(plane - plane.mean(axis=0), full_matrices=False)[2][-1]
-    if normal[2] < 0:  # point into the head: MediaPipe depth grows away from the camera
-        normal = -normal
+    normal = plane_normal(mean)
     across = np.mean([mean[b] - mean[a] for a, b in PAIRS], axis=0)
     across = across - (across @ normal) * normal
     length = float(np.linalg.norm(across))
@@ -105,15 +114,31 @@ class HeadPose:
         if not np.isfinite(data[:, :3]).all() or width <= 0 or height <= 0:
             return None
         if self.reference is None:
-            self._frames.append(data[:, :3])
-            if len(self._frames) >= REFERENCE_FRAMES:
-                mean, self._frames = np.mean(self._frames, axis=0), []
-                try:
-                    self.reference = frontal_shape(unproject(mean, width, height))
-                except (ValueError, np.linalg.LinAlgError):
-                    self.reference = None
+            self._build(unproject(data[:, :3], width, height))
             return None
         return self._solve(data, width, height)
+
+    def _build(self, shape: Any) -> None:
+        import numpy as np
+
+        try:
+            normal = plane_normal(shape)
+        except np.linalg.LinAlgError:
+            return
+        if not np.isfinite(normal).all():
+            return
+        self._frames = [*self._frames[-(REFERENCE_FRAMES - 1) :], (shape, normal)]
+        if len(self._frames) < REFERENCE_FRAMES:
+            return
+        normals = np.asarray([n for _, n in self._frames])
+        spread = float(np.linalg.norm(normals - normals.mean(axis=0), axis=1).max())
+        if spread > REFERENCE_STEADY:
+            return  # still moving: slide the window and wait
+        try:
+            self.reference = frontal_shape(np.mean([s for s, _ in self._frames], axis=0))
+        except (ValueError, np.linalg.LinAlgError):
+            self.reference = None
+        self._frames = []
 
     def _solve(
         self, data: Any, width: int, height: int

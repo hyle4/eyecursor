@@ -34,13 +34,12 @@ first checks the camera, then starts calibration. To redo it later, press
    or farther), frames are not used and the overlay says which way to move back,
    for example "Move your head a little up". Resting your chin or elbows makes
    this easy.
-3. **Head step.** Keep looking at the centre marker and slowly turn your head a
-   little: left, right, up and down, for about five seconds. Turning your head
-   moves your eyes within it, so this step teaches Sonar how much where your head
-   points, and where it is, moves your gaze. Afterwards Sonar follows your gaze
-   when your head turns, instead of mistaking a head turn for an eye movement. If
-   you cannot move your head, keep still: calibration still works, without that
-   compensation.
+3. **Head step.** Keep your eyes on the centre marker while the overlay asks you
+   to turn your head slowly to the left, then right, up and down. Each request
+   moves on once your head has turned about 4 degrees, or after three seconds.
+   Turning your head moves your eyes within it, so this step teaches Sonar how
+   much where your head points, and where it is, moves your gaze. If you cannot
+   move your head, keep still: calibration still works, using your eyes alone.
 4. **Four validation markers.** Four *independent* locations between the grid
    markers, one near each edge, measure how well the fitted model predicts where
    you look, through the same smoothing that Sonar applies during use.
@@ -62,7 +61,13 @@ positions are fitted to that shape to find where your head points and where it
 is. The shape stays in memory and is never saved. The gaze model adds where your
 eyes point within your head, where your head points and where your head is; the
 last two share one coefficient per axis, because at a given distance each moves
-the gaze point by the same amount per degree.
+the gaze point by the same amount per degree. Turning affects only horizontal
+gaze and nodding only vertical gaze.
+
+A head term is used only when calibration saw the head move independently of
+where you looked (in practice, during the head step) and only when the fitted
+effect is physically plausible. Otherwise that axis uses your eyes alone, so a
+head step without movement cannot make tracking worse.
 
 Blink normally. Press **Space** to pause calibration and Space again to resume;
 **Escape** exits. Calibration takes about 25 seconds at 30 fps and about 40

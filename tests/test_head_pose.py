@@ -94,6 +94,18 @@ class HeadPoseTests(unittest.TestCase):
         self.assertIsNone(self.pose.reference)
         self.assertIsNone(self.pose.update(seen(self.shape), WIDTH, HEIGHT))
 
+    def test_reference_waits_for_a_steady_head(self):
+        pose = HeadPose()
+        for index in range(3 * REFERENCE_FRAMES):
+            view = seen(self.shape, yaw=0.15 * (-1) ** index)  # shaking the head
+            self.assertIsNone(pose.update(view, WIDTH, HEIGHT))
+        self.assertIsNone(pose.reference)
+        for _ in range(REFERENCE_FRAMES):
+            pose.update(seen(self.shape), WIDTH, HEIGHT)
+        self.assertIsNotNone(pose.reference)
+        found = np.asarray(pose.update(seen(self.shape, yaw=0.1), WIDTH, HEIGHT)) - self.start
+        self.assertAlmostEqual(found[0], 0.1, delta=0.005)
+
     def test_a_flat_reference_is_refused(self):
         pose = HeadPose()
         for _ in range(REFERENCE_FRAMES):
