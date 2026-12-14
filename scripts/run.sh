@@ -2,7 +2,7 @@
 set -euo pipefail
 EYECURSOR_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$EYECURSOR_ROOT"
-export MPLCONFIGDIR="$EYECURSOR_ROOT/.cache/matplotlib"
+export MPLCONFIGDIR="${XDG_CACHE_HOME:-$HOME/.cache}/eyecursor/matplotlib"
 export MPLBACKEND=Agg
 export OPENBLAS_NUM_THREADS=1
 export OMP_NUM_THREADS=1

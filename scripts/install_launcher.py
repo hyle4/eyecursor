@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage/install a source-linked Omarchy application launcher, optionally start it."""
+"""Stage, install or remove a source-linked application launcher, optionally start it."""
 
 import argparse
 import datetime
@@ -17,8 +17,30 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'src'))
 from eyecursor import paths  # noqa: E402  (standard library only)
 
+LAUNCHER_NAME = 'eyecursor-sonar.desktop'
 
-def exec_argument(value):
+
+def stage_path() -> Path:
+    return paths.cache_dir() / 'desktop-integration' / LAUNCHER_NAME
+
+
+def launcher_destination() -> Path:
+    """Where the launcher is installed: ``$XDG_DATA_HOME/applications``."""
+    data_home = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+    if not data_home.is_absolute():
+        raise ValueError('XDG_DATA_HOME must be an absolute path')
+    return data_home / 'applications' / LAUNCHER_NAME
+
+
+def entry_escape(value: str | os.PathLike[str]) -> str:
+    """Escape a Desktop Entry string value (backslash and control characters)."""
+    text = str(value).replace('\\', '\\\\')
+    for raw, escaped in (('\n', '\\n'), ('\r', '\\r'), ('\t', '\\t')):
+        text = text.replace(raw, escaped)
+    return text
+
+
+def exec_argument(value: str | os.PathLike[str]) -> str:
     value = str(value)
     if '\n' in value or '\r' in value:
         raise ValueError('Launcher paths cannot contain line breaks')
@@ -29,7 +51,7 @@ def exec_argument(value):
     return '"' + value.replace('\\', '\\\\') + '"'
 
 
-def render_launcher(root=ROOT):
+def render_launcher(root: Path = ROOT, icon: Path | None = None) -> str:
     return f"""[Desktop Entry]
 Version=1.0
 Type=Application
@@ -37,7 +59,7 @@ Name=Eyecursor Sonar
 GenericName=Gaze assistance
 Comment=Quiet gaze targeting with deliberate hold and release
 Exec={exec_argument(root / 'scripts/launch.sh')}
-Icon={root / 'src/eyecursor/assets/eyecursor.svg'}
+Icon={entry_escape(paths.icon_path() if icon is None else icon)}
 Terminal=false
 Categories=Utility;Accessibility;
 Keywords=gaze;eyes;sonar;cursor;reading;
@@ -50,7 +72,7 @@ Exec={exec_argument(root / 'scripts/run.sh')} --demo
 """
 
 
-def install(destination, content):
+def install(destination: Path, content: str) -> Path | None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists() and destination.read_text() == content:
         return None
@@ -76,7 +98,7 @@ def install(destination, content):
     return backup
 
 
-def start():
+def start() -> None:
     process = subprocess.Popen(
         [str(ROOT / 'scripts/launch.sh')],
         cwd=ROOT,
@@ -89,9 +111,7 @@ def start():
     while time.monotonic() < deadline:
         result = process.poll()
         if result is not None:
-            raise RuntimeError(
-                f'Eyecursor exited with status {result}; see {ROOT / ".cache/launcher/launch.log"}'
-            )
+            raise RuntimeError(f'Eyecursor exited with status {result}; see {paths.log_path()}')
         try:
             with socket.socket(socket.AF_UNIX) as client:
                 client.settimeout(0.2)
@@ -106,32 +126,52 @@ def start():
             pass
         time.sleep(0.05)
     raise RuntimeError(
-        'Eyecursor did not open its controls within ten seconds; see '
-        f'{ROOT / ".cache/launcher/launch.log"}'
+        f'Eyecursor did not open its controls within ten seconds; see {paths.log_path()}'
     )
 
 
-def main():
+def refresh_desktop_database(directory: Path, *, check: bool) -> None:
+    if shutil.which('update-desktop-database') and directory.is_dir():
+        subprocess.run(['update-desktop-database', str(directory)], check=check)
+
+
+def uninstall_launcher() -> list[Path]:
+    """Remove the installed and staged launcher; absent files are fine. Returns what was removed."""
+    removed = []
+    destination = launcher_destination()
+    for path in (destination, stage_path()):
+        if path.is_file() or path.is_symlink():
+            path.unlink()
+            removed.append(path)
+    if removed:
+        refresh_desktop_database(destination.parent, check=False)
+    return removed
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--install', action='store_true')
+    parser.add_argument('--uninstall', action='store_true')
     parser.add_argument('--start', action='store_true')
-    args = parser.parse_args()
-    stage = ROOT / 'reports/desktop-integration/eyecursor-sonar.desktop'
+    args = parser.parse_args(argv)
+    if args.uninstall and (args.install or args.start):
+        parser.error('--uninstall cannot be combined with --install or --start')
+    if args.uninstall:
+        removed = uninstall_launcher()
+        print('Launcher removed.' if removed else 'No launcher was installed.')
+        return 0
+    stage = stage_path()
     content = render_launcher()
     install(stage, content)
     print(f'Launcher staged: {stage}')
     if args.install:
-        data_home = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
-        if not data_home.is_absolute():
-            raise ValueError('XDG_DATA_HOME must be an absolute path')
-        destination = data_home / 'applications/eyecursor-sonar.desktop'
+        destination = launcher_destination()
         backup = install(destination, content)
-        if shutil.which('update-desktop-database'):
-            subprocess.run(['update-desktop-database', str(destination.parent)], check=True)
+        refresh_desktop_database(destination.parent, check=True)
         print(f'Installed: {destination}')
         if backup:
             print(f'Previous launcher backed up: {backup}')
-        print('Open Super+Space and search for Eyecursor Sonar.')
+        print('Open your application launcher and search for Eyecursor Sonar.')
     if args.start:
         start()
     return 0
@@ -141,4 +181,4 @@ if __name__ == '__main__':
     try:
         raise SystemExit(main())
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
-        raise SystemExit(f'Launcher setup failed: {exc}')
+        raise SystemExit(f'Launcher setup failed: {exc}') from exc

@@ -1,38 +1,41 @@
 #!/usr/bin/env python3
-"""Stage Hyprland bindings and a user service; install with backup and validation."""
+"""Stage Hyprland bindings and a user service; install or remove them with backup and rollback."""
 
 import argparse
 import datetime
 import json
+import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import install_launcher  # noqa: E402
+from eyecursor import paths  # noqa: E402  (standard library only)
+from eyecursor.config import ConfigManager  # noqa: E402  (standard library only)
+
 MARKER = 'require("hypr.eyecursor") -- Eyecursor managed controls'
+MODULE_REQUIRE = 'require("hypr.eyecursor")'
+KEEP_BACKUPS = 3
+COMMANDS = ('begin', 'end', 'cancel', 'next', 'previous', 'up', 'down', 'settings', 'pause')
 
 
-def render_bindings(root=ROOT, key='F8'):
+class UnsupportedLayoutError(RuntimeError):
+    """The Hyprland configuration is not the Omarchy Lua layout."""
+
+
+def render_bindings(root: Path = ROOT, key: str = 'F8') -> str:
     if not re.fullmatch(r'[A-Za-z0-9_]+', key):
         raise ValueError('Trigger must be a single keysym, for example F8')
     ctl = shlex.quote(str(root / '.venv/bin/eyecursor-ctl'))
     # Lua strings use JSON escaping; shell commands use shlex quoting separately.
-    commands = {
-        name: json.dumps(ctl + ' ' + name)
-        for name in (
-            'begin',
-            'end',
-            'cancel',
-            'next',
-            'previous',
-            'up',
-            'down',
-            'settings',
-            'pause',
-        )
-    }
+    commands = {name: json.dumps(ctl + ' ' + name) for name in COMMANDS}
     return f'''-- Eyecursor: held preview, explicit release, guaranteed Escape/release exits.
 local function finish(command)
   hl.exec_cmd(command)
@@ -60,27 +63,58 @@ end)
 '''
 
 
-def render_service(root=ROOT):
-    quoted = str(root).replace('\\', '\\\\').replace('"', '\\"')
-    return f'''[Unit]
+def unit_escape(value: str | os.PathLike[str]) -> str:
+    """Escape a path for a systemd unit: specifiers (``%``) and, in commands, ``$``."""
+    text = str(value)
+    if '\n' in text or '\r' in text:
+        raise ValueError('Paths in the service cannot contain line breaks')
+    return text.replace('%', '%%')
+
+
+def exec_quote(value: str | os.PathLike[str]) -> str:
+    """Quote one ``ExecStart`` word: C-style escapes, ``$`` for variables, ``%`` for specifiers."""
+    text = unit_escape(value)
+    for raw, escaped in (('\\', '\\\\'), ('"', '\\"'), ('$', '$$')):
+        text = text.replace(raw, escaped)
+    return f'"{text}"'
+
+
+def render_service(root: Path = ROOT) -> str:
+    return f"""[Unit]
 Description=Eyecursor Sonar gaze assistance
 After=graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
 Type=simple
-WorkingDirectory="{quoted}"
-ExecStart="{quoted}/scripts/run.sh"
+WorkingDirectory={unit_escape(root)}
+ExecStart={exec_quote(root / 'scripts/run.sh')}
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=5
 
 [Install]
 WantedBy=graphical-session.target
-'''
+"""
 
 
-def validate_conflicts(binds, key):
+def manual_instructions(root: Path = ROOT, key: str = 'F8') -> str:
+    ctl = shlex.quote(str(root / '.venv/bin/eyecursor-ctl'))
+    return '\n'.join(
+        [
+            'Bind these commands in your own compositor or shortcut tool:',
+            f'  {key} pressed                  {ctl} begin   (start the held preview)',
+            f'  {key} released                 {ctl} end     (confirm one action)',
+            f'  Escape during preview          {ctl} cancel',
+            f'  Tab / Shift+Tab during preview {ctl} next / previous',
+            f'  Up / Down during preview       {ctl} up / down',
+            f'  Super+Shift+{key}              {ctl} settings',
+            f'  Super+Ctrl+{key}               {ctl} pause',
+        ]
+    )
+
+
+def validate_conflicts(binds: list[dict[str, Any]], key: str) -> None:
     masks = {0, 65, 68}  # none, SUPER+SHIFT, SUPER+CTRL
     conflicts = [
         b
@@ -92,77 +126,237 @@ def validate_conflicts(binds, key):
     ]
     if conflicts:
         raise ValueError(
-            f'{key} conflicts with existing shortcuts; choose another --key. No bindings were replaced.'
+            f'{key} conflicts with existing shortcuts; choose another --key. '
+            'No bindings were replaced.'
         )
 
 
-def main():
+def hypr_dir() -> Path:
+    return paths.config_dir().parent / 'hypr'
+
+
+def unit_path() -> Path:
+    return paths.config_dir().parent / 'systemd/user/eyecursor.service'
+
+
+def stage_dir() -> Path:
+    return paths.cache_dir() / 'desktop-integration'
+
+
+def _code_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if not line.lstrip().startswith('--')]
+
+
+def is_omarchy_layout(directory: Path) -> bool:
+    """True when ``directory`` holds Omarchy's Lua layout, where ``o.bind`` is available."""
+    bindings = directory / 'bindings.lua'
+    try:
+        if not bindings.is_file():
+            return False
+        if any(re.search(r'\bo\.bind\w*\(', line) for line in _code_lines(bindings.read_text())):
+            return True
+        entry = directory / 'hyprland.lua'
+        return entry.is_file() and any(
+            re.search(r'require\(\s*["\']default\.hypr\.omarchy["\']', line)
+            for line in _code_lines(entry.read_text())
+        )
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _run(command: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, capture_output=True, text=True, check=False)
+
+
+def _detail(result: subprocess.CompletedProcess[str]) -> str:
+    return (result.stderr or result.stdout or f'exit status {result.returncode}').strip()
+
+
+def warn(message: str) -> None:
+    print(f'Warning: {message}', file=sys.stderr)
+
+
+def write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f'.{path.name}.eyecursor-tmp')
+    try:
+        temporary.write_text(text)
+        if path.exists():
+            shutil.copymode(path, temporary)
+        else:
+            temporary.chmod(0o644)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def snapshot(*files: Path) -> dict[Path, str | None]:
+    return {path: path.read_text() if path.exists() else None for path in files}
+
+
+def restore(saved: dict[Path, str | None]) -> None:
+    for path, text in saved.items():
+        if text is None:
+            path.unlink(missing_ok=True)
+        else:
+            write_atomic(path, text)
+
+
+def prune_backups(directory: Path, keep: int = KEEP_BACKUPS) -> list[Path]:
+    backups = sorted(directory.glob('bindings.lua.eyecursor-backup-*'), key=lambda p: p.name)
+    stale = backups[:-keep] if keep else backups
+    for path in stale:
+        path.unlink(missing_ok=True)
+    return stale
+
+
+def _managed(line: str) -> bool:
+    return line.strip() == MARKER or line.strip().startswith(MODULE_REQUIRE)
+
+
+def strip_managed_line(text: str) -> str:
+    lines = [line for line in text.splitlines() if not _managed(line)]
+    return '\n'.join(lines).rstrip() + '\n'
+
+
+def stage(key: str, root: Path = ROOT) -> Path:
+    directory = stage_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / 'eyecursor.lua').write_text(render_bindings(root, key))
+    (directory / 'eyecursor.service').write_text(render_service(root))
+    return directory
+
+
+def reload_hyprland(*, strict: bool) -> None:
+    """Reload Hyprland and check for config errors. Non-strict: warn instead of raising."""
+    try:
+        reloaded = _run(['hyprctl', 'reload'])
+        problem = '' if reloaded.returncode == 0 else f'hyprctl reload failed: {_detail(reloaded)}'
+        if not problem:
+            errors = _run(['hyprctl', 'configerrors'])
+            text = errors.stdout.strip()
+            if errors.returncode != 0:
+                problem = f'hyprctl configerrors failed: {_detail(errors)}'
+            elif text and text != 'ok':
+                problem = text
+    except OSError as exc:
+        problem = f'hyprctl is unavailable: {exc}'
+    if problem:
+        if strict:
+            raise RuntimeError(problem)
+        warn(f'{problem}. Hyprland was not reloaded; the change applies at its next reload.')
+
+
+def install_desktop(key: str, root: Path = ROOT) -> Path | None:
+    """Install bindings and the user unit. Returns the bindings backup, if one was made."""
+    directory = hypr_dir()
+    if not is_omarchy_layout(directory):
+        raise UnsupportedLayoutError(
+            f'{directory} is not the Omarchy Lua layout (no bindings.lua that uses o.bind), '
+            'so Eyecursor did not edit your Hyprland configuration.'
+        )
+    bindings, module, unit = directory / 'bindings.lua', directory / 'eyecursor.lua', unit_path()
+    try:
+        listing = _run(['hyprctl', '-j', 'binds'])
+    except OSError as exc:
+        raise RuntimeError(f'hyprctl is unavailable (is Hyprland running?): {exc}') from exc
+    if listing.returncode != 0:
+        raise RuntimeError(f'hyprctl -j binds failed: {_detail(listing)}')
+    validate_conflicts(json.loads(listing.stdout), key)
+    saved = snapshot(bindings, module, unit)
+    before = saved[bindings] or ''
+    updated = strip_managed_line(before) + '\n' + MARKER + '\n'
+    lua = render_bindings(root, key)
+    service = render_service(root)
+    backup = None
+    if updated != before:
+        stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+        backup = bindings.with_name('bindings.lua.eyecursor-backup-' + stamp)
+        backup.write_text(before)
+    try:
+        write_atomic(module, lua)
+        write_atomic(bindings, updated)
+        reload_hyprland(strict=True)
+        write_atomic(unit, service)
+        reloaded = _run(['systemctl', '--user', 'daemon-reload'])
+        if reloaded.returncode != 0:
+            raise RuntimeError(f'systemctl --user daemon-reload failed: {_detail(reloaded)}')
+    except Exception:
+        restore(saved)
+        reload_hyprland(strict=False)
+        raise
+    config = ConfigManager()
+    config.set('trigger_key', key)
+    config.save()
+    prune_backups(directory)
+    return backup
+
+
+def uninstall_desktop() -> Path | None:
+    """Remove bindings, unit and launcher. Every step tolerates an absent piece."""
+    directory = hypr_dir()
+    bindings, module = directory / 'bindings.lua', directory / 'eyecursor.lua'
+    backup = None
+    changed = module.exists()
+    if bindings.is_file():
+        before = bindings.read_text()
+        updated = strip_managed_line(before)
+        if any(_managed(line) for line in before.splitlines()):
+            stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+            backup = bindings.with_name('bindings.lua.eyecursor-backup-' + stamp)
+            backup.write_text(before)
+            write_atomic(bindings, updated)
+            changed = True
+    module.unlink(missing_ok=True)
+    if changed:
+        reload_hyprland(strict=False)
+    try:
+        result = _run(['systemctl', '--user', 'disable', '--now', 'eyecursor.service'])
+        if result.returncode != 0:
+            print(f'Service was not enabled ({_detail(result)}).')
+    except OSError as exc:
+        warn(f'systemctl is unavailable ({exc}); stop eyecursor.service manually if it runs.')
+    unit_path().unlink(missing_ok=True)
+    try:
+        result = _run(['systemctl', '--user', 'daemon-reload'])
+        if result.returncode != 0:
+            warn(f'systemctl --user daemon-reload failed: {_detail(result)}')
+    except OSError:
+        pass
+    install_launcher.uninstall_launcher()
+    for name in ('eyecursor.lua', 'eyecursor.service'):
+        (stage_dir() / name).unlink(missing_ok=True)
+    if directory.is_dir():
+        prune_backups(directory)
+    return backup
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--key')
     parser.add_argument('--install', action='store_true')
     parser.add_argument('--uninstall', action='store_true')
-    args = parser.parse_args()
-    if args.key is None:
-        sys.path.insert(0, str(ROOT / 'src'))
-        from eyecursor.config import ConfigManager
-
-        args.key = ConfigManager().get('trigger_key', 'F8')
+    args = parser.parse_args(argv)
     if args.install and args.uninstall:
         parser.error('Choose install or uninstall')
-    stage = ROOT / 'reports/desktop-integration'
-    stage.mkdir(parents=True, exist_ok=True)
-    (stage / 'eyecursor.lua').write_text(render_bindings(key=args.key))
-    (stage / 'eyecursor.service').write_text(render_service())
-    if not args.install and not args.uninstall:
-        print(f'Bindings and service staged in {stage}')
+    if args.uninstall:
+        backup = uninstall_desktop()
+        print('Desktop integration removed.' + (f' Backup: {backup}' if backup else ''))
         return 0
-    directory = Path.home() / '.config/hypr'
-    bindings, module = directory / 'bindings.lua', directory / 'eyecursor.lua'
-    before = bindings.read_text()
-    old_module = module.read_text() if module.exists() else None
-    binds = json.loads(subprocess.check_output(['hyprctl', '-j', 'binds']))
-    if args.install:
-        validate_conflicts(binds, args.key)
-    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
-    backup = bindings.with_name('bindings.lua.eyecursor-backup-' + stamp)
-    backup.write_text(before)
-    stripped = '\n'.join(line for line in before.splitlines() if line.strip() != MARKER)
+    key = args.key
+    if key is None:
+        key = ConfigManager().get('trigger_key', 'F8')
+    directory = stage(key)
+    if not args.install:
+        print(f'Bindings and service staged in {directory}')
+        return 0
     try:
-        if args.install:
-            module.write_text(render_bindings(key=args.key))
-            bindings.write_text(stripped.rstrip() + '\n\n' + MARKER + '\n')
-        else:
-            bindings.write_text(stripped.rstrip() + '\n')
-            module.unlink(missing_ok=True)
-        subprocess.run(['hyprctl', 'reload'], check=True, capture_output=True)
-        errors = subprocess.check_output(['hyprctl', 'configerrors']).decode().strip()
-        if errors and errors != 'ok':
-            raise RuntimeError(errors)
-    except Exception:
-        bindings.write_text(before)
-        if old_module is not None:
-            module.write_text(old_module)
-        else:
-            module.unlink(missing_ok=True)
-        subprocess.run(['hyprctl', 'reload'], check=False, capture_output=True)
-        raise
-    service = Path.home() / '.config/systemd/user/eyecursor.service'
-    if args.install:
-        service.parent.mkdir(parents=True, exist_ok=True)
-        service.write_text(render_service())
-        sys.path.insert(0, str(ROOT / 'src'))
-        from eyecursor.config import ConfigManager
-
-        config = ConfigManager()
-        config.set('trigger_key', args.key)
-        config.save()
-    else:
-        subprocess.run(
-            ['systemctl', '--user', 'disable', '--now', 'eyecursor.service'], check=False
-        )
-        service.unlink(missing_ok=True)
-    subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
-    print(f'Desktop integration {"installed" if args.install else "removed"}. Backup: {backup}')
+        backup = install_desktop(key)
+    except UnsupportedLayoutError as exc:
+        print(f'{exc}\nStaged bindings for reference: {directory}/eyecursor.lua', file=sys.stderr)
+        print(manual_instructions(ROOT, key), file=sys.stderr)
+        return 1
+    print('Desktop integration installed.' + (f' Backup: {backup}' if backup else ''))
     return 0
 
 
@@ -170,4 +364,4 @@ if __name__ == '__main__':
     try:
         raise SystemExit(main())
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-        raise SystemExit(f'Desktop integration failed: {exc}')
+        raise SystemExit(f'Desktop integration failed: {exc}') from exc
