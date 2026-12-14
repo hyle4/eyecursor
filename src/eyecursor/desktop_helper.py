@@ -15,7 +15,7 @@ from dataclasses import asdict
 from typing import Any, TypeGuard
 
 from eyecursor.actuator import NativeActuator
-from eyecursor.bridge import DEFAULT_SOCKET, MAX_PACKET, PROTOCOL, packet
+from eyecursor.bridge import DEFAULT_SOCKET, MAX_PACKET, packet, valid_version
 from eyecursor.hyprland import Hyprland
 from eyecursor.targets import AccessibleTargets
 
@@ -125,7 +125,7 @@ def main() -> int:
                     if not isinstance(value, dict):
                         warn('ignored a packet that is not an object')
                         continue
-                    if value.get('version') != PROTOCOL:
+                    if not valid_version(value.get('version')):
                         raise ValueError('Protocol mismatch')
                     inbox.put_nowait(value)
             except TimeoutError:

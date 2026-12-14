@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import socket
@@ -6,8 +7,11 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from eyecursor.bridge import (
+    COMMAND_QUOTA,
+    COMMAND_SHARE,
     COMMANDS,
     MAX_PACKET,
     Bridge,
@@ -15,6 +19,7 @@ from eyecursor.bridge import (
     MemoryBridge,
     command,
     packet,
+    valid_version,
 )
 
 
@@ -26,7 +31,8 @@ def read_line(client: socket.socket, timeout: float = 2.0) -> dict[str, Any]:
         if not block:
             raise EOFError('connection closed')
         data += block
-    return json.loads(data.partition(b'\n')[0])
+    reply: dict[str, Any] = json.loads(data.partition(b'\n')[0])
+    return reply
 
 
 def closed_by_peer(client: socket.socket, timeout: float = 3.0) -> bool:
@@ -140,6 +146,22 @@ class ServerTests(unittest.TestCase):
         self.sockets.append(client)
         return client
 
+    def flood(self, name: str) -> None:
+        """Send one command on a fresh connection without reading the reply."""
+        for _ in range(200):
+            client = socket.socket(socket.AF_UNIX)
+            client.settimeout(2)
+            try:
+                client.connect(str(self.path))
+            except BlockingIOError:
+                client.close()
+                time.sleep(0.002)  # Listen backlog momentarily full.
+                continue
+            with contextlib.closing(client):
+                client.sendall(packet({'kind': 'command', 'name': name}))
+            return
+        self.fail('could not connect')
+
     def helper(self) -> socket.socket:
         client = self.connect()
         client.sendall(packet({'kind': 'hello', 'role': 'desktop'}))
@@ -225,18 +247,50 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(closed_by_peer(client))
         self.assert_serving()
 
+    def test_one_command_per_connection_then_closed(self) -> None:
+        client = self.connect()
+        client.sendall(packet({'kind': 'command', 'name': 'begin'}) * 500)
+        self.assertTrue(read_line(client)['ok'])
+        self.assertTrue(closed_by_peer(client))
+        self.assertEqual([m['name'] for m in self.drain()], ['begin'])
+        second = self.connect()
+        second.sendall(packet({'kind': 'command', 'name': 'end'}))
+        self.assertTrue(read_line(second)['ok'])
+        self.assertTrue(closed_by_peer(second))
+        self.assert_serving()
+
     def test_command_flood_leaves_server_alive(self) -> None:
-        flooder = self.connect()
-        flooder.sendall(packet({'kind': 'command', 'name': 'begin'}) * 500)
-        self.assertTrue(wait_for(lambda: self.bridge.incoming.full()))
+        for _ in range(500):
+            self.flood('cancel')
+        self.assertTrue(wait_for(lambda: self.bridge.incoming.qsize() == COMMAND_QUOTA))
         self.assertIsNotNone(self.bridge.thread)
         assert self.bridge.thread is not None
         self.assertTrue(self.bridge.thread.is_alive())
         self.assertFalse(self.bridge.stop_event.is_set())
-        with self.assertRaisesRegex(CommandRejected, 'Busy'):
-            command('end', self.path)
+        time.sleep(0.2)  # Let queued connections finish.
         self.drain()
-        self.assert_serving('cancel')
+        self.assert_serving('begin')
+
+    def test_command_flood_cannot_starve_other_commands_or_the_helper(self) -> None:
+        helper = self.helper()
+        for _ in range(300):
+            self.flood('cancel')
+        self.assertTrue(wait_for(lambda: self.bridge.incoming.qsize() >= COMMAND_QUOTA))
+        self.assertTrue(command('begin', self.path)['ok'])  # Another name still gets in.
+        helper.sendall(packet({'kind': 'targets', 'targets': []}) * 100)
+        self.assertTrue(wait_for(lambda: self.bridge.incoming.qsize() >= 100 + COMMAND_QUOTA))
+        kinds = [m['kind'] for m in self.drain()]
+        self.assertEqual(kinds.count('targets'), 100)
+        self.assertLessEqual(kinds.count('command'), COMMAND_QUOTA + 1)
+        self.assertTrue(self.bridge.connected)
+
+    def test_command_share_leaves_room_for_the_helper(self) -> None:
+        for name in COMMANDS * 12:
+            self.flood(name)
+        self.assertTrue(wait_for(lambda: self.bridge.incoming.qsize() >= COMMAND_SHARE))
+        time.sleep(0.2)
+        self.assertLessEqual(self.bridge.incoming.qsize(), COMMAND_SHARE)
+        self.assertTrue(self.bridge._post({'kind': 'targets'}))
 
     def test_helper_message_flood_does_not_disconnect_helper(self) -> None:
         helper = self.helper()
@@ -253,12 +307,66 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(all(closed_by_peer(s) for s in idle))
         self.assertEqual(command('begin', self.path)['ok'], True)
 
-    def test_cap_of_eight_clients_is_kept(self) -> None:
+    def test_full_cap_evicts_oldest_command_connection_for_the_newcomer(self) -> None:
         idle = [self.connect() for _ in range(8)]
         time.sleep(0.05)
         ninth = self.connect()
-        self.assertTrue(closed_by_peer(ninth, timeout=0.25))
+        ninth.sendall(packet({'kind': 'command', 'name': 'begin'}))
+        self.assertTrue(read_line(ninth)['ok'])
+        self.assertTrue(closed_by_peer(idle[0], timeout=0.25))
         self.assertTrue(all(closed_by_peer(s) for s in idle))
+
+    def test_saturating_connections_cannot_keep_the_helper_out(self) -> None:
+        self.bridge.idle_timeout = 30
+        for _ in range(8):
+            self.connect().sendall(b'{"kind":')  # Partial lines, kept alive by a long timeout.
+        time.sleep(0.05)
+        helper = self.helper()
+        self.assertTrue(self.bridge.send({'kind': 'preview'}))
+        self.assertEqual(read_line(helper)['kind'], 'preview')
+        for _ in range(12):  # Newcomers keep evicting the oldest command connections only.
+            self.connect()
+        time.sleep(0.1)
+        self.assertTrue(self.bridge.connected)
+        self.assertTrue(command('begin', self.path)['ok'])
+
+    def test_protocol_version_must_be_the_integer_one(self) -> None:
+        for version in ('true', '1.0', '"1"', 'null', '[1]'):
+            with self.subTest(version=version):
+                client = self.connect()
+                client.sendall(
+                    b'{"kind": "command", "name": "begin", "version": ' + version.encode() + b'}\n'
+                )
+                self.assertFalse(read_line(client)['ok'])
+                self.assertTrue(closed_by_peer(client))
+                client.close()
+        self.assertEqual(self.drain(), [])
+        self.assertTrue(valid_version(1))
+        self.assertFalse(any(valid_version(v) for v in (True, 1.0, '1', None)))
+        self.assert_serving()
+
+    def test_closing_never_removes_a_socket_it_did_not_bind(self) -> None:
+        self.path.unlink()  # Someone else replaces the path with their own live socket.
+        other = socket.socket(socket.AF_UNIX)
+        other.bind(str(self.path))
+        other.listen(1)
+        self.addCleanup(other.close)
+        inode = self.path.stat().st_ino
+        self.bridge.close()
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.path.stat().st_ino, inode)
+
+    def test_failed_start_leaves_the_running_instance_socket(self) -> None:
+        inode = self.path.stat().st_ino
+        with self.assertRaises(RuntimeError):
+            Bridge(self.path).start()
+        self.assertEqual(self.path.stat().st_ino, inode)
+        with mock.patch('eyecursor.bridge.os.chmod', side_effect=OSError('boom')):
+            other = Bridge(Path(self.directory.name) / 'second.sock')
+            with self.assertRaises(OSError):
+                other.start()
+        self.assertFalse(Path(self.directory.name, 'second.sock').exists())
+        self.assert_serving()
 
     def test_partial_line_is_dropped_after_timeout(self) -> None:
         client = self.connect()

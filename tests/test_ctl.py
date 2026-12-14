@@ -1,3 +1,4 @@
+import contextlib
 import io
 import os
 import socket
@@ -10,6 +11,7 @@ import unittest
 from collections.abc import Callable
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 from eyecursor import ctl
 from eyecursor.bridge import Bridge, packet
@@ -25,6 +27,7 @@ class FakeServer:
         self.server.bind(str(path))
         self.server.listen(1)
         self.reply = reply
+        self.received = b''
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
 
@@ -32,8 +35,9 @@ class FakeServer:
         client, _ = self.server.accept()
         with client:
             client.settimeout(2)
-            client.recv(4096)
-            self.reply(client)
+            self.received = client.recv(4096)
+            with contextlib.suppress(OSError):
+                self.reply(client)
 
     def close(self) -> None:
         self.server.close()
@@ -107,6 +111,31 @@ class CtlTests(unittest.TestCase):
                 server.close()
                 self.assertEqual(code, 1)
                 self.assertIn('Eyecursor unavailable', errors)
+
+    def test_server_of_another_user_is_refused_before_anything_is_sent(self) -> None:
+        server = FakeServer(
+            self.path, lambda client: client.sendall(packet({'kind': 'ack', 'ok': True}))
+        )
+        self.addCleanup(server.close)
+        with mock.patch('eyecursor.bridge.peer_uid', return_value=os.getuid() + 1):
+            code, errors = self.run_ctl('quit')
+        self.assertEqual(code, 1)
+        self.assertIn('not to you', errors)
+        server.server.close()
+        server.thread.join(timeout=3)
+        self.assertEqual(server.received, b'')
+
+    def test_ack_with_non_integer_version_is_failure(self) -> None:
+        for reply in (
+            b'{"kind":"ack","ok":true,"version":true}\n',
+            b'{"kind":"ack","ok":true,"version":1.0}\n',
+        ):
+            with self.subTest(reply=reply):
+                self.path.unlink(missing_ok=True)
+                server = FakeServer(self.path, self.sender(reply))
+                code, _ = self.run_ctl('begin')
+                server.close()
+                self.assertEqual(code, 1)
 
     def test_unknown_command_is_a_usage_error(self) -> None:
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
