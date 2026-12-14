@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import math
 import os
 import tempfile
 import threading
@@ -40,16 +41,76 @@ class InboxTests(unittest.TestCase):
         self.assertEqual(inbox.drain(), [{'name': 'configure', 'cutoff': 500, 'beta': 0.9}])
         self.assertEqual(inbox.drain(), [])
 
-    def test_other_commands_are_bounded_and_repeats_replace(self):
+    def test_invalid_configure_value_does_not_spoil_valid_ones(self):
+        inbox = CommandInbox()
+        inbox.put({'name': 'configure', 'cutoff': -1})
+        inbox.put({'name': 'configure', 'beta': 1.0})
+        self.assertEqual(inbox.drain(), [{'name': 'configure', 'beta': 1.0}])
+        self.assertIn('cutoff', inbox.take_rejection())
+        self.assertIsNone(inbox.take_rejection())
+        # Same message, mixed values: only the valid one is kept.
+        inbox.put({'name': 'configure', 'cutoff': 3, 'beta': math.nan})
+        inbox.put({'name': 'configure', 'cutoff': 'x'})
+        self.assertEqual(inbox.drain(), [{'name': 'configure', 'cutoff': 3.0}])
+        self.assertIsNotNone(inbox.take_rejection())
+        # An invalid value never overwrites an earlier valid one.
+        inbox.put({'name': 'configure', 'cutoff': 2, 'beta': 0.5})
+        inbox.put({'name': 'configure', 'cutoff': 0, 'beta': True})
+        self.assertEqual(inbox.drain(), [{'name': 'configure', 'cutoff': 2.0, 'beta': 0.5}])
+        inbox.put({'name': 'configure', 'cutoff': -5})
+        self.assertEqual(inbox.drain(), [])
+
+    def test_alternating_state_commands_never_fill_the_queue(self):
         inbox = CommandInbox(limit=3)
-        for value in range(50):
-            inbox.put({'name': 'camera_status', 'value': value % 2})
-        self.assertEqual(len(inbox.drain()), 1)
+        for i in range(1000):
+            inbox.put({'name': 'camera_status', 'value': i % 2})
+            inbox.put({'name': 'pause_calibration', 'value': (i + 1) % 2})
+        self.assertEqual(
+            inbox.drain(),
+            [
+                {'name': 'camera_status', 'value': 1},
+                {'name': 'pause_calibration', 'value': 0},
+            ],
+        )
+
+    def test_state_commands_keep_arrival_order_relative_to_other_commands(self):
+        inbox = CommandInbox()
+        inbox.put({'name': 'camera_status', 'value': 0})
         inbox.put({'name': 'calibrate'})
         inbox.put({'name': 'camera_status', 'value': 1})
+        inbox.put({'name': 'other'})
         inbox.put({'name': 'pause_calibration', 'value': 1})
+        inbox.put({'name': 'configure', 'cutoff': 2})
+        self.assertEqual(
+            [(m['name'], m.get('value')) for m in inbox.drain()],
+            [
+                ('calibrate', None),
+                ('camera_status', 1),
+                ('other', None),
+                ('pause_calibration', 1),
+                ('configure', None),
+            ],
+        )
+        # calibrate after camera_status(False) must still be able to re-enable it
+        inbox.put({'name': 'camera_status', 'value': 0})
+        inbox.put({'name': 'calibrate'})
+        self.assertEqual([m['name'] for m in inbox.drain()], ['camera_status', 'calibrate'])
+        inbox.put({'name': 'calibrate'})
+        inbox.put({'name': 'camera_status', 'value': 0})
+        self.assertEqual([m['name'] for m in inbox.drain()], ['calibrate', 'camera_status'])
+
+    def test_only_non_idempotent_commands_count_toward_the_bound(self):
+        inbox = CommandInbox(limit=3)
+        for name in ('calibrate', 'other', 'calibrate'):
+            inbox.put({'name': name})
+        inbox.put({'name': 'camera_status', 'value': 1})
+        inbox.put({'name': 'configure', 'cutoff': 1})
         with self.assertRaises(ProtocolError):
+            inbox.put({'name': 'other'})
+        inbox = CommandInbox(limit=3)
+        for _ in range(50):
             inbox.put({'name': 'calibrate'})
+        self.assertEqual(len(inbox.drain()), 1)
 
     def test_malformed_commands_are_protocol_errors(self):
         inbox = CommandInbox()
@@ -71,7 +132,7 @@ class ReaderTests(unittest.TestCase):
         self.assertTrue(stopping.is_set())  # only because the stream ended
         self.assertEqual(
             inbox.drain(),
-            [{'name': 'calibrate'}, {'name': 'configure', 'cutoff': 1 + 299 / 10, 'beta': 0.5}],
+            [{'name': 'configure', 'cutoff': 1 + 299 / 10, 'beta': 0.5}, {'name': 'calibrate'}],
         )
 
     def test_non_object_json_fails_closed_with_an_error_not_an_exception(self):

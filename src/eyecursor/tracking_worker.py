@@ -22,7 +22,7 @@ from eyecursor.calibration import (
 )
 from eyecursor.camera import Camera, stable_device_id
 from eyecursor.camera_check import CameraHealth
-from eyecursor.filters import PointSmoother
+from eyecursor.filters import PointSmoother, check_beta, check_cutoff
 from eyecursor.sonar import GazeSample
 
 if TYPE_CHECKING:
@@ -48,18 +48,27 @@ class ProtocolError(ValueError):
 class CommandInbox:
     """Thread-safe command hand-off from the control thread to the tracking loop.
 
-    ``configure`` is coalesced into one slot (latest value per setting wins), so a
-    slider flood cannot overflow anything. Repeats of idempotent commands replace
-    the previous one; everything else is bounded, and overflow is a protocol error.
+    Commands drain in arrival order. Idempotent state commands (``configure``,
+    ``camera_status``, ``pause_calibration``) each keep one slot holding only their
+    latest value, placed at the position of that latest arrival. Dropping the
+    superseded values is equivalent to applying them in order, because each only sets
+    a value and nothing reads it in between. Slot commands never count toward the
+    bound, so a flood of them cannot stop the worker. ``configure`` values are
+    validated as they arrive: an invalid setting is reported (``take_rejection``)
+    and never merged, so it cannot spoil a valid setting sent alongside or later.
+    Other commands are queued up to ``limit``; ``calibrate`` repeats back-to-back
+    collapse, and overflow is a protocol error.
     """
 
-    REPLACEABLE = frozenset({'camera_status', 'pause_calibration', 'calibrate'})
+    SLOTS = frozenset({'configure', 'camera_status', 'pause_calibration'})
 
     def __init__(self, limit: int = MAX_PENDING) -> None:
         self._lock = threading.Lock()
         self._limit = limit
-        self._configure: dict[str, Any] = {}
-        self._pending: deque[dict[str, Any]] = deque()
+        self._sequence = 0
+        self._slots: dict[str, tuple[int, dict[str, Any]]] = {}
+        self._pending: deque[tuple[int, dict[str, Any]]] = deque()
+        self._rejection: str | None = None
         self.accepted = 0
 
     def put(self, message: object) -> None:
@@ -72,29 +81,51 @@ class CommandInbox:
         with self._lock:
             self.accepted += 1
             if name == 'configure':
-                self._configure.update(
-                    {
-                        key: message[key]
-                        for key in ('cutoff', 'beta')
-                        if message.get(key) is not None
-                    }
-                )
-            elif name in self.REPLACEABLE and self._pending and self._pending[-1]['name'] == name:
-                self._pending[-1] = message
+                self._put_configure(message)
+            elif name in self.SLOTS:
+                self._sequence += 1
+                self._slots[name] = (self._sequence, message)
+            elif name == 'calibrate' and self._pending and self._pending[-1][1]['name'] == name:
+                self._sequence += 1
+                self._pending[-1] = (self._sequence, message)
             elif len(self._pending) >= self._limit:
                 raise ProtocolError('Too many pending commands')
             else:
-                self._pending.append(message)
+                self._sequence += 1
+                self._pending.append((self._sequence, message))
+
+    def _put_configure(self, message: dict[str, Any]) -> None:
+        merged = dict(self._slots['configure'][1]) if 'configure' in self._slots else {}
+        changed = False
+        for key, check in (
+            ('cutoff', lambda value: check_cutoff('cutoff', value)),
+            ('beta', check_beta),
+        ):
+            if message.get(key) is None:
+                continue
+            try:
+                merged[key] = check(message[key])
+            except ValueError as exc:
+                self._rejection = str(exc)
+            else:
+                changed = True
+        if changed:
+            self._sequence += 1
+            self._slots['configure'] = (self._sequence, {'name': 'configure', **merged})
+
+    def take_rejection(self) -> str | None:
+        """Reason for the latest invalid ``configure`` value since the last call, if any."""
+        with self._lock:
+            reason, self._rejection = self._rejection, None
+        return reason
 
     def drain(self) -> list[dict[str, Any]]:
-        """Take everything queued so far; a merged ``configure`` comes last."""
+        """Take everything queued so far, in arrival order."""
         with self._lock:
-            items = list(self._pending)
+            entries = [*self._pending, *self._slots.values()]
             self._pending.clear()
-            configure, self._configure = self._configure, {}
-        if configure:
-            items.append({'name': 'configure', **configure})
-        return items
+            self._slots.clear()
+        return [message for _, message in sorted(entries, key=lambda entry: entry[0])]
 
 
 def read_commands(
@@ -230,6 +261,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         last_camera_state = ''
         while not stopping.is_set():
             now = time.monotonic()
+            rejection = inbox.take_rejection()
+            if rejection:
+                emit('status', message=f'Smoothing setting ignored: {rejection}')
             for message in inbox.drain():
                 name = message['name']
                 if name == 'calibrate':
