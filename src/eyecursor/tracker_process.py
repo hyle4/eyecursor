@@ -108,18 +108,21 @@ def parse_line(line: bytes) -> TrackerEvent | None:
     """Decode one stdout line.
 
     Returns ``None`` for informational output (not JSON, not an object, or an unknown kind).
-    Raises ``EventShapeError`` when a known event is malformed.
+    Raises ``EventShapeError`` when a known event is malformed. Never raises anything else.
     """
     try:
         message = json.loads(line)
-    except ValueError:
-        return None  # Dependency informational stdout is not an event.
+    except (ValueError, RecursionError):
+        return None  # Dependency informational stdout (or a pathological line) is not an event.
     if not isinstance(message, dict):
         return None
     kind = message.get('kind')
     if not isinstance(kind, str) or kind not in _PARSERS:
         return None
-    return kind, _PARSERS[kind](message)
+    try:
+        return kind, _PARSERS[kind](message)
+    except OverflowError as exc:  # Integers too large for a float.
+        raise EventShapeError(f'{kind} has a number out of range') from exc
 
 
 class LineBuffer:

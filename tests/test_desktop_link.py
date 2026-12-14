@@ -86,6 +86,33 @@ class DesktopLinkTests(unittest.TestCase):
         self.assertEqual([event[0] for event in self.events], ['invalid'] * 3 + ['targets'])
         self.assertEqual(self.events[-1][2][0].label, 'Save')
 
+    def test_out_of_range_integers_are_dropped_and_the_queue_keeps_draining(self):
+        huge = 10**400
+        bad_bounds = {**TARGET, 'bounds': {'x': huge, 'y': 0, 'width': 1, 'height': 1}}
+        with self.assertLogs('eyecursor.desktop_link', 'WARNING'):
+            self.feed(
+                {
+                    'kind': 'targets',
+                    'window': 'w',
+                    'timestamp': huge,
+                    'available': True,
+                    'targets': [],
+                },
+                {
+                    'kind': 'targets',
+                    'window': 'w',
+                    'timestamp': 1,
+                    'available': True,
+                    'targets': [bad_bounds],
+                },
+                {'kind': 'result', 'success': True, 'latency_ms': huge},
+                {'kind': 'context', 'window': 'w', 'geometry': {**GEOMETRY, 'width': huge}},
+                {'kind': 'result', 'success': True, 'latency_ms': 4},
+            )
+        self.assertEqual([event[0] for event in self.events], ['invalid', 'invalid', 'result'])
+        self.assertEqual(self.events[-1], ('result', True, 4.0))
+        self.assertTrue(self.link.bridge.incoming.empty())
+
     def test_geometry_validation(self):
         self.assertTrue(valid_geometry(GEOMETRY))
         for bad in (None, {}, {'name': 'x'}, {**GEOMETRY, 'width': 0}, {**GEOMETRY, 'name': 3}):

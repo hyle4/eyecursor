@@ -51,6 +51,42 @@ class ParseTests(unittest.TestCase):
                 parse_line(raw)
 
 
+class PathologicalLineTests(unittest.TestCase):
+    def test_huge_numbers_and_deep_nesting_do_not_escape_the_parser(self):
+        huge = b'{"kind": "metrics", "fps": 1' + b'0' * 400 + b', "frame_age_ms": 1}'
+        with self.assertRaises(EventShapeError):
+            parse_line(huge)
+        self.assertIsNone(parse_line(b'[' * 60000))
+
+    def test_read_output_drops_them_and_keeps_the_rest_of_the_chunk(self):
+        from unittest.mock import Mock
+
+        from PySide6.QtCore import QByteArray
+
+        from eyecursor.tracker_process import TrackerProcess
+
+        good = line(kind='metrics', fps=30, frame_age_ms=12)
+        data = b'\n'.join(
+            [
+                good,
+                b'{"kind": "metrics", "fps": 1' + b'0' * 400 + b', "frame_age_ms": 1}',
+                good,
+                b'[' * 60000,
+                good,
+            ]
+        )
+        tracker = TrackerProcess()
+        tracker.process = Mock()
+        tracker.process.readAllStandardOutput.return_value = QByteArray(data + b'\n')
+        seen, errors = [], []
+        tracker.metrics.connect(lambda fps, age: seen.append((fps, age)))
+        tracker.error.connect(errors.append)
+        with self.assertLogs('eyecursor.tracker_process', 'WARNING'):
+            tracker.read_output()
+        self.assertEqual(seen, [(30.0, 12.0)] * 3)
+        self.assertEqual(errors, [])
+
+
 class LineBufferTests(unittest.TestCase):
     def test_complete_lines_drain_before_any_size_check(self):
         buffer = LineBuffer(limit=10)

@@ -414,6 +414,20 @@ class GuiIntegrationTests(unittest.TestCase):
         self.assertTrue(core.stopping)
         quit_app.assert_called_once()
 
+    def test_controller_passes_high_contrast_to_the_playground_preview(self):
+        core = self.controller
+        with patch.object(core.preview, 'set_view', wraps=core.preview.set_view) as set_view:
+            core.update_view(core.engine.last_now)
+            self.assertIs(set_view.call_args.args[1], False)
+            core.configure('high_contrast', True)
+            core.update_view(core.engine.last_now)
+            self.assertIs(set_view.call_args.args[1], True)
+            self.assertTrue(core.preview.high_contrast)
+            core.configure('high_contrast', False)
+            core.update_view(core.engine.last_now)
+            self.assertIs(set_view.call_args.args[1], False)
+            self.assertFalse(core.preview.high_contrast)
+
     def test_preview_draws_high_contrast_and_long_labels_without_overflow(self):
         core = self.controller
         core.demo.show()

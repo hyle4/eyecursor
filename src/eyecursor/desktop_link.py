@@ -21,7 +21,13 @@ HELPER_EXITED_ERROR = 'Native desktop helper unavailable. See diagnostics or run
 
 
 def _number(value: object) -> TypeGuard[int | float]:
-    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+    """A real, finite number; integers too large for a float are rejected, not raised."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def valid_geometry(value: object) -> bool:
@@ -124,7 +130,7 @@ class DesktopLink(QObject):
             return
         try:
             handler(message)
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
             log.warning('Dropped malformed %s message: %s', kind, exc)
 
     def _command(self, message: Mapping[str, Any]) -> None:
@@ -145,7 +151,7 @@ class DesktopLink(QObject):
             ):
                 raise ValueError('targets message has the wrong shape')
             targets = [TargetCandidate.from_dict(value) for value in values]
-        except (KeyError, ValueError, TypeError) as exc:
+        except (KeyError, ValueError, TypeError, OverflowError) as exc:
             log.warning('Invalid target information: %s', exc)
             self.targets_invalid.emit()
             return
