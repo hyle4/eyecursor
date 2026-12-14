@@ -7,26 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [Unreleased]
-
-### Fixed
-
-- Calibration no longer fails on ordinary webcams with "adjust camera or
-  lighting" when lighting is fine. The gaze model fitted head-pose terms that five
-  markers cannot determine and was strongly regularised, which pulled every
-  prediction toward the screen centre (about 120 px of bias even with perfect
-  data). It now uses only iris and eyelid measurements. Training frames are taken
-  0.6 s after a marker moves (previously 0.18 s, which captured eye movements),
-  outliers are removed and frames are averaged in groups of five, and validation
-  measures gaze through the same smoothing Sonar uses. Profiles from 0.3.0 are
-  replaced by a new calibration.
-- While tracking, the camera keeps a constant frame rate instead of dropping to
-  10 fps indoors (V4L2 "exposure, dynamic framerate" is turned off and restored
-  afterwards).
-- A failed calibration explains what was measured (head movement, eyes not
-  found, a dark image, a low camera frame rate) instead of always blaming
-  lighting.
-
 ## [0.3.0] - 2026-12-14
 
 ### Added
@@ -89,6 +69,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Calibration no longer fails on ordinary webcams with "adjust camera or
+  lighting" when lighting is fine. The gaze model fitted head-pose terms that five
+  markers cannot determine and was strongly regularised, which pulled every
+  prediction toward the screen centre (about 120 px of bias even with perfect
+  data). It now uses only iris and eyelid measurements. Training frames are taken
+  0.6 s after a marker moves (previously 0.18 s, which captured eye movements),
+  outliers are removed and frames are averaged in groups of five, and validation
+  measures gaze through the same smoothing Sonar uses. Earlier calibration
+  profiles are replaced by a new calibration.
+- While tracking, the camera keeps a constant frame rate instead of dropping to
+  10 fps indoors (V4L2 "exposure, dynamic framerate" is turned off and restored
+  afterwards).
+- A failed calibration explains what was measured (head movement, eyes not
+  found, a dark image, a low camera frame rate) instead of always blaming
+  lighting.
 - A same-user process could permanently disable control with deeply nested
   JSON or by filling the queue. Each client failure now drops only that client,
   overflow drops messages instead of stopping the server, idle and
